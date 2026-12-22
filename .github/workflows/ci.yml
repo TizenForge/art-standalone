@@ -38,4 +38,4 @@ jobs:
         # The ATL flake uses this repository as its input art-standalone.
         run: |
           nix build --no-link "github:tizenforge/android-translation-layer/tizen#default" \
-            --override-input art-standalone "git+file://$PWD"
+            --override-input art-standalone "git+file://$PWD?shallow=1"
