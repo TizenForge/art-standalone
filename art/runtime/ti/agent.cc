@@ -18,7 +18,7 @@
 
 #include "android-base/stringprintf.h"
 #include "nativehelper/scoped_local_ref.h"
-#include "../../bionic-translation/linker/dlfcn.h"
+#include "../../bionic_translation/linker/dlfcn.h"
 
 #include "base/logging.h"
 #include "base/strlcpy.h"
