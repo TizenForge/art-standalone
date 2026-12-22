@@ -17,10 +17,14 @@
 #define LOG_TAG "Linux"
 
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <linux/rtnetlink.h>
+#if __has_include(<linux/vm_sockets.h>)
+#include <linux/vm_sockets.h>
+#endif
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -48,6 +52,7 @@
 #include <unistd.h>
 
 #include <memory>
+#include <vector>
 
 #include <android-base/file.h>
 #include <android-base/strings.h>
@@ -70,6 +75,9 @@
 #define __unused __attribute__((__unused__))
 #endif
 
+static jfieldID int32RefValueFid;
+static jfieldID int64RefValueFid;
+
 #define TO_JAVA_STRING(NAME, EXP) \
         jstring NAME = env->NewStringUTF(EXP); \
         if ((NAME) == NULL) return NULL;
@@ -87,6 +95,18 @@ struct c_deleter {
         free(p);
     }
 };
+
+static jobject createFileDescriptorIfOpen(JNIEnv* env, int fd) {
+    if (fd == -1) {
+        return NULL;
+    }
+    jobject jifd = jniCreateFileDescriptor(env, fd);
+    if (jifd == NULL) {
+        // OOME prevented allocation of j.i.FileDescriptor instance, close fd to avoid leak.
+        close(fd);
+    }
+    return jifd;
+}
 
 static bool isIPv4MappedAddress(const sockaddr *sa) {
     const sockaddr_in6 *sin6 = reinterpret_cast<const sockaddr_in6*>(sa);
@@ -319,7 +339,7 @@ public:
     }
 
     iovec* get() {
-        return &mIoVec[0];
+        return mIoVec.data();
     }
 
     size_t size() {
@@ -402,7 +422,7 @@ static jobject makeSocketAddress(JNIEnv* env, const sockaddr_storage& ss, const 
     } else if (ss.ss_family == AF_PACKET) {
         const struct sockaddr_ll* sll = reinterpret_cast<const struct sockaddr_ll*>(&ss);
         static jmethodID ctor = env->GetMethodID(JniConstants::packetSocketAddressClass,
-                "<init>", "(SISB[B)V");
+                "<init>", "(IIII[B)V");
         if (ctor == NULL) {
             return NULL;
         }
@@ -413,10 +433,10 @@ static jobject makeSocketAddress(JNIEnv* env, const sockaddr_storage& ss, const 
         env->SetByteArrayRegion(byteArray.get(), 0, sll->sll_halen,
                 reinterpret_cast<const jbyte*>(sll->sll_addr));
         jobject packetSocketAddress = env->NewObject(JniConstants::packetSocketAddressClass, ctor,
-                static_cast<jshort>(ntohs(sll->sll_protocol)),
+                static_cast<jint>(ntohs(sll->sll_protocol)),
                 static_cast<jint>(sll->sll_ifindex),
-                static_cast<jshort>(sll->sll_hatype),
-                static_cast<jbyte>(sll->sll_pkttype),
+                static_cast<jint>(sll->sll_hatype),
+                static_cast<jint>(sll->sll_pkttype),
                 byteArray.get());
         return packetSocketAddress;
     }
@@ -588,6 +608,30 @@ static bool fillInetSocketAddress(JNIEnv* env, jobject javaInetSocketAddress,
     return true;
 }
 
+#if __has_include(<linux/vm_sockets.h>)
+static bool fillVmSocketAddress(JNIEnv* env, jobject javaVmSocketAddress,
+        const sockaddr_storage& ss) {
+    static jfieldID portFid = env->GetFieldID(
+            JniConstants::vmSocketAddressClass, "svmPort", "I");
+    static jfieldID cidFid = env->GetFieldID(
+            JniConstants::vmSocketAddressClass, "svmCid", "I");
+
+    if (javaVmSocketAddress == NULL) {
+        return true;
+    }
+
+    if (ss.ss_family != AF_VSOCK) {
+        return false;
+    }
+
+    const sockaddr_vm& svm = reinterpret_cast<const sockaddr_vm&>(ss);
+    env->SetIntField(javaVmSocketAddress, portFid, svm.svm_port);
+    env->SetIntField(javaVmSocketAddress, cidFid, svm.svm_cid);
+
+    return true;
+}
+#endif
+
 static bool fillSocketAddress(JNIEnv* env, jobject javaSocketAddress, const sockaddr_storage& ss,
         const socklen_t& sa_len) {
     if (javaSocketAddress == NULL) {
@@ -598,6 +642,10 @@ static bool fillSocketAddress(JNIEnv* env, jobject javaSocketAddress, const sock
         return fillInetSocketAddress(env, javaSocketAddress, ss);
     } else if (env->IsInstanceOf(javaSocketAddress, JniConstants::unixSocketAddressClass)) {
         return fillUnixSocketAddress(env, javaSocketAddress, ss, sa_len);
+#if __has_include(<linux/vm_sockets.h>)
+    } else if (env->IsInstanceOf(javaSocketAddress, JniConstants::vmSocketAddressClass)) {
+        return fillVmSocketAddress(env, javaSocketAddress, ss);
+#endif
     }
     jniThrowException(env, "java/lang/UnsupportedOperationException",
             "unsupported SocketAddress subclass");
@@ -670,22 +718,22 @@ static bool javaUnixSocketAddressToSockaddr(
 static bool javaPacketSocketAddressToSockaddr(
         JNIEnv* env, jobject javaSocketAddress, sockaddr_storage& ss, socklen_t& sa_len) {
     static jfieldID protocolFid = env->GetFieldID(
-            JniConstants::packetSocketAddressClass, "sll_protocol", "S");
+            JniConstants::packetSocketAddressClass, "sll_protocol", "I");
     static jfieldID ifindexFid = env->GetFieldID(
             JniConstants::packetSocketAddressClass, "sll_ifindex", "I");
     static jfieldID hatypeFid = env->GetFieldID(
-            JniConstants::packetSocketAddressClass, "sll_hatype", "S");
+            JniConstants::packetSocketAddressClass, "sll_hatype", "I");
     static jfieldID pkttypeFid = env->GetFieldID(
-            JniConstants::packetSocketAddressClass, "sll_pkttype", "B");
+            JniConstants::packetSocketAddressClass, "sll_pkttype", "I");
     static jfieldID addrFid = env->GetFieldID(
             JniConstants::packetSocketAddressClass, "sll_addr", "[B");
 
     sockaddr_ll *sll = reinterpret_cast<sockaddr_ll *>(&ss);
     sll->sll_family = AF_PACKET;
-    sll->sll_protocol = htons(env->GetShortField(javaSocketAddress, protocolFid));
+    sll->sll_protocol = htons(env->GetIntField(javaSocketAddress, protocolFid));
     sll->sll_ifindex = env->GetIntField(javaSocketAddress, ifindexFid);
-    sll->sll_hatype = env->GetShortField(javaSocketAddress, hatypeFid);
-    sll->sll_pkttype = env->GetByteField(javaSocketAddress, pkttypeFid);
+    sll->sll_hatype = env->GetIntField(javaSocketAddress, hatypeFid);
+    sll->sll_pkttype = env->GetIntField(javaSocketAddress, pkttypeFid);
 
     jbyteArray sllAddr = (jbyteArray) env->GetObjectField(javaSocketAddress, addrFid);
     if (sllAddr == NULL) {
@@ -703,6 +751,25 @@ static bool javaPacketSocketAddressToSockaddr(
     return true;
 }
 
+#if __has_include(<linux/vm_sockets.h>)
+static bool javaVmSocketAddressToSockaddr(
+        JNIEnv* env, jobject javaSocketAddress, sockaddr_storage& ss, socklen_t& sa_len) {
+    static jfieldID portFid = env->GetFieldID(
+            JniConstants::vmSocketAddressClass, "svmPort", "I");
+    static jfieldID cidFid = env->GetFieldID(
+            JniConstants::vmSocketAddressClass, "svmCid", "I");
+
+    sockaddr_vm& svm = reinterpret_cast<sockaddr_vm&>(ss);
+    memset(&svm, 0, sizeof(svm));
+    svm.svm_family = AF_VSOCK;
+    svm.svm_port = env->GetIntField(javaSocketAddress, portFid);
+    svm.svm_cid = env->GetIntField(javaSocketAddress, cidFid);
+
+    sa_len = sizeof(svm);
+    return true;
+}
+#endif
+
 static bool javaSocketAddressToSockaddr(
         JNIEnv* env, jobject javaSocketAddress, sockaddr_storage& ss, socklen_t& sa_len) {
     if (javaSocketAddress == NULL) {
@@ -718,6 +785,11 @@ static bool javaSocketAddressToSockaddr(
         return javaPacketSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len);
     } else if (env->IsInstanceOf(javaSocketAddress, JniConstants::unixSocketAddressClass)) {
         return javaUnixSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len);
+#if __has_include(<linux/vm_sockets.h>)
+    } else if (env->IsInstanceOf(javaSocketAddress,
+                                 JniConstants::vmSocketAddressClass)) {
+        return javaVmSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len);
+#endif
     }
     jniThrowException(env, "java/lang/UnsupportedOperationException",
             "unsupported SocketAddress subclass");
@@ -949,7 +1021,7 @@ static jobject Linux_accept(JNIEnv* env, jobject, jobject javaFd, jobject javaSo
         close(clientFd);
         return NULL;
     }
-    return (clientFd != -1) ? jniCreateFileDescriptor(env, clientFd) : NULL;
+    return createFileDescriptorIfOpen(env, clientFd);
 }
 
 static jboolean Linux_access(JNIEnv* env, jobject, jstring javaPath, jint mode) {
@@ -970,7 +1042,16 @@ static void Linux_bind(JNIEnv* env, jobject, jobject javaFd, jobject javaAddress
 }
 
 static void Linux_bindSocketAddress(
-        JNIEnv* env, jobject, jobject javaFd, jobject javaSocketAddress) {
+        JNIEnv* env, jobject thisObj, jobject javaFd, jobject javaSocketAddress) {
+    if (javaSocketAddress != NULL &&
+            env->IsInstanceOf(javaSocketAddress, JniConstants::inetSocketAddressClass)) {
+        // Use the InetAddress version so we get the benefit of NET_IPV4_FALLBACK.
+        jobject javaInetAddress;
+        jint port;
+        javaInetSocketAddressToInetAddressAndPort(env, javaSocketAddress, javaInetAddress, port);
+        Linux_bind(env, thisObj, javaFd, javaInetAddress, port);
+        return;
+    }
     sockaddr_storage ss;
     socklen_t sa_len;
     if (!javaSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len)) {
@@ -1075,16 +1156,73 @@ static void Linux_chown(JNIEnv* env, jobject, jstring javaPath, jint uid, jint g
     throwIfMinusOne(env, "chown", TEMP_FAILURE_RETRY(chown(path.c_str(), uid, gid)));
 }
 
+// The bionic library has the owner table of the file descriptors.
+struct Fdsan {
+    int (*closeWithTag)(int, uint64_t);
+    void (*exchangeOwnerTag)(int, uint64_t, uint64_t);
+    uint64_t (*getOwnerTag)(int);
+    const char* (*getTagType)(uint64_t);
+    uint64_t (*getTagValue)(uint64_t);
+    bool available;
+};
+
+template <typename F>
+static bool findFunction(void* library, const char* name, F* function) {
+    *function = reinterpret_cast<F>(dlsym(library, name));
+    return *function != nullptr;
+}
+
+// All functions come from one lookup: a tag that only some of them know is a fatal error.
+static const Fdsan& fdsan() {
+    static const Fdsan instance = [] {
+        Fdsan f = {};
+        void* library = dlopen("libc_bio.so.0", RTLD_LAZY);
+        f.available = library != nullptr &&
+                findFunction(library, "bionic_android_fdsan_close_with_tag", &f.closeWithTag) &&
+                findFunction(library, "bionic_android_fdsan_exchange_owner_tag", &f.exchangeOwnerTag) &&
+                findFunction(library, "bionic_android_fdsan_get_owner_tag", &f.getOwnerTag) &&
+                findFunction(library, "bionic_android_fdsan_get_tag_type", &f.getTagType) &&
+                findFunction(library, "bionic_android_fdsan_get_tag_value", &f.getTagValue);
+        return f;
+    }();
+    return instance;
+}
+
 static void Linux_close(JNIEnv* env, jobject, jobject javaFd) {
+    if (javaFd == nullptr) {
+        jniThrowNullPointerException(env, "null fd");
+        return;
+    }
     // Get the FileDescriptor's 'fd' field and clear it.
     // We need to do this before we can throw an IOException (http://b/3222087).
     int fd = jniGetFDFromFileDescriptor(env, javaFd);
     jniSetFileDescriptorOfFD(env, javaFd, -1);
 
+    static jmethodID getOwnerId = env->GetMethodID(JniConstants::fileDescriptorClass, "getOwnerId$", "()J");
+    jlong ownerId = env->CallLongMethod(javaFd, getOwnerId);
+
     // Even if close(2) fails with EINTR, the fd will have been closed.
     // Using TEMP_FAILURE_RETRY will either lead to EBADF or closing someone else's fd.
     // http://lkml.indiana.edu/hypermail/linux/kernel/0509.1/0877.html
-    throwIfMinusOne(env, "close", close(fd));
+    throwIfMinusOne(env, "close", fdsan().available ? fdsan().closeWithTag(fd, ownerId) : close(fd));
+}
+
+static void Linux_android_fdsan_exchange_owner_tag(JNIEnv* env, jobject, jobject javaFd, jlong expectedOwnerId, jlong newOwnerId) {
+    if (fdsan().available) {
+        fdsan().exchangeOwnerTag(jniGetFDFromFileDescriptor(env, javaFd), expectedOwnerId, newOwnerId);
+    }
+}
+
+static jlong Linux_android_fdsan_get_owner_tag(JNIEnv* env, jobject, jobject javaFd) {
+    return fdsan().available ? fdsan().getOwnerTag(jniGetFDFromFileDescriptor(env, javaFd)) : 0;
+}
+
+static jstring Linux_android_fdsan_get_tag_type(JNIEnv* env, jobject, jlong tag) {
+    return env->NewStringUTF(fdsan().available ? fdsan().getTagType(tag) : "unknown");
+}
+
+static jlong Linux_android_fdsan_get_tag_value(JNIEnv*, jobject, jlong tag) {
+    return fdsan().available ? fdsan().getTagValue(tag) : 0;
 }
 
 static void Linux_connect(JNIEnv* env, jobject, jobject javaFd, jobject javaAddress, jint port) {
@@ -1092,7 +1230,16 @@ static void Linux_connect(JNIEnv* env, jobject, jobject javaFd, jobject javaAddr
 }
 
 static void Linux_connectSocketAddress(
-        JNIEnv* env, jobject, jobject javaFd, jobject javaSocketAddress) {
+        JNIEnv* env, jobject thisObj, jobject javaFd, jobject javaSocketAddress) {
+    if (javaSocketAddress != NULL &&
+            env->IsInstanceOf(javaSocketAddress, JniConstants::inetSocketAddressClass)) {
+        // Use the InetAddress version so we get the benefit of NET_IPV4_FALLBACK.
+        jobject javaInetAddress;
+        jint port;
+        javaInetSocketAddressToInetAddressAndPort(env, javaSocketAddress, javaInetAddress, port);
+        Linux_connect(env, thisObj, javaFd, javaInetAddress, port);
+        return;
+    }
     sockaddr_storage ss;
     socklen_t sa_len;
     if (!javaSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len)) {
@@ -1107,13 +1254,13 @@ static void Linux_connectSocketAddress(
 static jobject Linux_dup(JNIEnv* env, jobject, jobject javaOldFd) {
     int oldFd = jniGetFDFromFileDescriptor(env, javaOldFd);
     int newFd = throwIfMinusOne(env, "dup", TEMP_FAILURE_RETRY(dup(oldFd)));
-    return (newFd != -1) ? jniCreateFileDescriptor(env, newFd) : NULL;
+    return createFileDescriptorIfOpen(env, newFd);
 }
 
 static jobject Linux_dup2(JNIEnv* env, jobject, jobject javaOldFd, jint newFd) {
     int oldFd = jniGetFDFromFileDescriptor(env, javaOldFd);
     int fd = throwIfMinusOne(env, "dup2", TEMP_FAILURE_RETRY(dup2(oldFd, newFd)));
-    return (fd != -1) ? jniCreateFileDescriptor(env, fd) : NULL;
+    return createFileDescriptorIfOpen(env, fd);
 }
 
 static jobjectArray Linux_environ(JNIEnv* env, jobject) {
@@ -1154,32 +1301,6 @@ static void Linux_fchmod(JNIEnv* env, jobject, jobject javaFd, jint mode) {
 static void Linux_fchown(JNIEnv* env, jobject, jobject javaFd, jint uid, jint gid) {
     int fd = jniGetFDFromFileDescriptor(env, javaFd);
     throwIfMinusOne(env, "fchown", TEMP_FAILURE_RETRY(fchown(fd, uid, gid)));
-}
-
-static jint Linux_fcntlFlock(JNIEnv* env, jobject, jobject javaFd, jint cmd, jobject javaFlock) {
-    static jfieldID typeFid = env->GetFieldID(JniConstants::structFlockClass, "l_type", "S");
-    static jfieldID whenceFid = env->GetFieldID(JniConstants::structFlockClass, "l_whence", "S");
-    static jfieldID startFid = env->GetFieldID(JniConstants::structFlockClass, "l_start", "J");
-    static jfieldID lenFid = env->GetFieldID(JniConstants::structFlockClass, "l_len", "J");
-    static jfieldID pidFid = env->GetFieldID(JniConstants::structFlockClass, "l_pid", "I");
-
-    struct flock64 lock;
-    memset(&lock, 0, sizeof(lock));
-    lock.l_type = env->GetShortField(javaFlock, typeFid);
-    lock.l_whence = env->GetShortField(javaFlock, whenceFid);
-    lock.l_start = env->GetLongField(javaFlock, startFid);
-    lock.l_len = env->GetLongField(javaFlock, lenFid);
-    lock.l_pid = env->GetIntField(javaFlock, pidFid);
-
-    int rc = IO_FAILURE_RETRY(env, int, fcntl, javaFd, cmd, &lock);
-    if (rc != -1) {
-        env->SetShortField(javaFlock, typeFid, lock.l_type);
-        env->SetShortField(javaFlock, whenceFid, lock.l_whence);
-        env->SetLongField(javaFlock, startFid, lock.l_start);
-        env->SetLongField(javaFlock, lenFid, lock.l_len);
-        env->SetIntField(javaFlock, pidFid, lock.l_pid);
-    }
-    return rc;
 }
 
 static jint Linux_fcntlInt(JNIEnv* env, jobject, jobject javaFd, jint cmd, jint arg) {
@@ -1439,6 +1560,13 @@ static jobject Linux_getsockoptTimeval(JNIEnv* env, jobject, jobject javaFd, jin
         throwErrnoException(env, "getsockopt");
         return NULL;
     }
+    // If we didn't get the buffer size we expected then error. If other structures are the same
+    // size as timeval we might not detect an issue and could return junk.
+    if (size != sizeof(tv)) {
+        jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException",
+                "getsockoptTimeval() unsupported with level %i and option %i", level, option);
+        return NULL;
+    }
     return makeStructTimeval(env, tv);
 }
 
@@ -1632,8 +1760,14 @@ static jobject Linux_inet_pton(JNIEnv* env, jobject, jint family, jstring javaNa
     }
     sockaddr_storage ss;
     memset(&ss, 0, sizeof(ss));
-    // sockaddr_in and sockaddr_in6 are at the same address, so we can use either here.
-    void* dst = &reinterpret_cast<sockaddr_in*>(&ss)->sin_addr;
+    void* dst;
+    if (family == AF_INET) {
+      dst = &reinterpret_cast<sockaddr_in*>(&ss)->sin_addr;
+    } else if (family == AF_INET6) {
+      dst = &reinterpret_cast<sockaddr_in6*>(&ss)->sin6_addr;
+    } else {
+      return NULL;
+    }
     if (inet_pton(family, name.c_str(), dst) != 1) {
         return NULL;
     }
@@ -1664,17 +1798,12 @@ static jobject Linux_ioctlInetAddress(JNIEnv* env, jobject, jobject javaFd, jint
     return sockaddrToInetAddress(env, reinterpret_cast<sockaddr_storage&>(req.ifr_addr), NULL);
 }
 
-static jint Linux_ioctlInt(JNIEnv* env, jobject, jobject javaFd, jint cmd, jobject javaArg) {
-    // This is complicated because ioctls may return their result by updating their argument
-    // or via their return value, so we need to support both.
+static jint Linux_ioctlInt(JNIEnv* env, jobject, jobject javaFd, jint cmd) {
+    // Result is being stored in arg, thus simply returning it
     int fd = jniGetFDFromFileDescriptor(env, javaFd);
-    static jfieldID valueFid = env->GetFieldID(JniConstants::mutableIntClass, "value", "I");
-    jint arg = env->GetIntField(javaArg, valueFid);
-    int rc = throwIfMinusOne(env, "ioctl", TEMP_FAILURE_RETRY(ioctl(fd, cmd, &arg)));
-    if (!env->ExceptionCheck()) {
-        env->SetIntField(javaArg, valueFid, arg);
-    }
-    return rc;
+    jint arg = 0;
+    throwIfMinusOne(env, "ioctl", TEMP_FAILURE_RETRY(ioctl(fd, cmd, &arg)));
+    return arg;
 }
 
 static jint Linux_ioctlMTU(JNIEnv* env, jobject, jobject javaFd, jstring javaInterfaceName) {
@@ -1791,6 +1920,16 @@ static void Linux_mkfifo(JNIEnv* env, jobject, jstring javaPath, jint mode) {
     throwIfMinusOne(env, "mkfifo", TEMP_FAILURE_RETRY(mkfifo(path.c_str(), mode)));
 }
 
+static jobject Linux_memfd_create(JNIEnv* env, jobject, jstring javaName, jint flags) {
+    ScopedUtfChars name(env, javaName);
+    if (name.c_str() == NULL) {
+        return NULL;
+    }
+    // The bionic of Android 9 has no memfd_create function.
+    int fd = throwIfMinusOne(env, "memfd_create", TEMP_FAILURE_RETRY(syscall(__NR_memfd_create, name.c_str(), flags)));
+    return createFileDescriptorIfOpen(env, fd);
+}
+
 static void Linux_mlock(JNIEnv* env, jobject, jlong address, jlong byteCount) {
     void* ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(address));
     throwIfMinusOne(env, "mlock", TEMP_FAILURE_RETRY(mlock(ptr, byteCount)));
@@ -1827,7 +1966,7 @@ static jobject Linux_open(JNIEnv* env, jobject, jstring javaPath, jint flags, ji
         return NULL;
     }
     int fd = throwIfMinusOne(env, "open", TEMP_FAILURE_RETRY(open(path.c_str(), flags, mode)));
-    return fd != -1 ? jniCreateFileDescriptor(env, fd) : NULL;
+    return createFileDescriptorIfOpen(env, fd);
 }
 
 static jobjectArray Linux_pipe2(JNIEnv* env, jobject, jint flags __unused) {
@@ -1842,11 +1981,10 @@ static jobjectArray Linux_pipe2(JNIEnv* env, jobject, jint flags __unused) {
     }
     for (int i = 0; i < 2; ++i) {
         ScopedLocalRef<jobject> fd(env, jniCreateFileDescriptor(env, fds[i]));
-        if (fd.get() == NULL) {
-            return NULL;
-        }
         env->SetObjectArrayElement(result, i, fd.get());
-        if (env->ExceptionCheck()) {
+        if (fd.get() == NULL || env->ExceptionCheck()) {
+            close(fds[0]);
+            close(fds[1]);
             return NULL;
         }
     }
@@ -2037,6 +2175,74 @@ static jint Linux_recvfromBytes(JNIEnv* env, jobject, jobject javaFd, jobject ja
     return recvCount;
 }
 
+static jint Linux_recvmsgImpl(JNIEnv* env, jobject, jobject javaFd, jobject javaMsg, jobject javaName, jobjectArray buffers, jintArray offsets, jintArray byteCounts, jint flags) {
+    sockaddr_storage ss = {};
+    alignas(cmsghdr) char control[512];
+    msghdr msg = {};
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof(control);
+    if (javaName != NULL) {
+        msg.msg_name = &ss;
+        msg.msg_namelen = sizeof(ss);
+    }
+
+    ssize_t rc;
+    {
+        IoVec<ScopedBytesRW> ioVec(env, env->GetArrayLength(buffers));
+        if (!ioVec.init(buffers, offsets, byteCounts)) {
+            return -1;
+        }
+        msg.msg_iov = ioVec.get();
+        msg.msg_iovlen = ioVec.size();
+        rc = NET_FAILURE_RETRY(env, ssize_t, recvmsg, javaFd, &msg, flags);
+    }
+    if (rc == -1) {
+        return -1;
+    }
+    // A connected stream socket gives no address.
+    if (msg.msg_namelen != 0 && !fillSocketAddress(env, javaName, ss, msg.msg_namelen)) {
+        return -1;
+    }
+
+    ScopedLocalRef<jclass> msgClass(env, env->GetObjectClass(javaMsg));
+    static jfieldID flagsFid = env->GetFieldID(msgClass.get(), "msg_flags", "I");
+    static jfieldID controlFid = env->GetFieldID(msgClass.get(), "msg_control", "[Landroid/system/StructCmsghdr;");
+    env->SetIntField(javaMsg, flagsFid, msg.msg_flags);
+
+    jsize count = 0;
+    for (cmsghdr* cm = CMSG_FIRSTHDR(&msg); cm != NULL; cm = CMSG_NXTHDR(&msg, cm)) {
+        ++count;
+    }
+    if (count == 0) {
+        return rc;
+    }
+    ScopedLocalRef<jclass> cmsgClass(env, env->FindClass("android/system/StructCmsghdr"));
+    if (cmsgClass.get() == NULL) {
+        return -1;
+    }
+    static jmethodID ctor = env->GetMethodID(cmsgClass.get(), "<init>", "(II[B)V");
+    ScopedLocalRef<jobjectArray> javaControl(env, env->NewObjectArray(count, cmsgClass.get(), NULL));
+    if (javaControl.get() == NULL) {
+        return -1;
+    }
+    jsize i = 0;
+    for (cmsghdr* cm = CMSG_FIRSTHDR(&msg); cm != NULL; cm = CMSG_NXTHDR(&msg, cm)) {
+        jsize length = cm->cmsg_len - CMSG_LEN(0);
+        ScopedLocalRef<jbyteArray> data(env, env->NewByteArray(length));
+        if (data.get() == NULL) {
+            return -1;
+        }
+        env->SetByteArrayRegion(data.get(), 0, length, reinterpret_cast<const jbyte*>(CMSG_DATA(cm)));
+        ScopedLocalRef<jobject> javaCmsg(env, env->NewObject(cmsgClass.get(), ctor, cm->cmsg_level, cm->cmsg_type, data.get()));
+        if (javaCmsg.get() == NULL) {
+            return -1;
+        }
+        env->SetObjectArrayElement(javaControl.get(), i++, javaCmsg.get());
+    }
+    env->SetObjectField(javaMsg, controlFid, javaControl.get());
+    return rc;
+}
+
 static void Linux_remove(JNIEnv* env, jobject, jstring javaPath) {
     ScopedUtfChars path(env, javaPath);
     if (path.c_str() == NULL) {
@@ -2076,22 +2282,100 @@ static void Linux_rename(JNIEnv* env, jobject, jstring javaOldPath, jstring java
 static jlong Linux_sendfile(JNIEnv* env, jobject, jobject javaOutFd, jobject javaInFd, jobject javaOffset, jlong byteCount) {
     int outFd = jniGetFDFromFileDescriptor(env, javaOutFd);
     int inFd = jniGetFDFromFileDescriptor(env, javaInFd);
-    static jfieldID valueFid = env->GetFieldID(JniConstants::mutableLongClass, "value", "J");
-    off_t offset = 0;
-    off_t* offsetPtr = NULL;
+    off64_t offset = 0;
+    off64_t* offsetPtr = NULL;
     if (javaOffset != NULL) {
-        // TODO: fix bionic so we can have a 64-bit off_t!
-        offset = env->GetLongField(javaOffset, valueFid);
+        offset = env->GetLongField(javaOffset, int64RefValueFid);
         offsetPtr = &offset;
     }
-    jlong result = throwIfMinusOne(env, "sendfile", TEMP_FAILURE_RETRY(sendfile(outFd, inFd, offsetPtr, byteCount)));
+    jlong result = throwIfMinusOne(env, "sendfile", TEMP_FAILURE_RETRY(sendfile64(outFd, inFd, offsetPtr, byteCount)));
     if (result == -1) {
         return -1;
     }
     if (javaOffset != NULL) {
-        env->SetLongField(javaOffset, valueFid, offset);
+        env->SetLongField(javaOffset, int64RefValueFid, offset);
     }
     return result;
+}
+
+// Copies a StructCmsghdr[] to the control buffer of a struct msghdr.
+static bool fillControl(JNIEnv* env, jobjectArray javaControl, std::vector<char>& control, msghdr& msg) {
+    const jsize count = (javaControl != NULL) ? env->GetArrayLength(javaControl) : 0;
+    if (count == 0) {
+        return true;
+    }
+    ScopedLocalRef<jclass> cmsgClass(env, env->FindClass("android/system/StructCmsghdr"));
+    if (cmsgClass.get() == NULL) {
+        return false;
+    }
+    static jfieldID levelFid = env->GetFieldID(cmsgClass.get(), "cmsg_level", "I");
+    static jfieldID typeFid = env->GetFieldID(cmsgClass.get(), "cmsg_type", "I");
+    static jfieldID dataFid = env->GetFieldID(cmsgClass.get(), "cmsg_data", "[B");
+    for (jsize i = 0; i < count; ++i) {
+        ScopedLocalRef<jobject> javaCmsg(env, env->GetObjectArrayElement(javaControl, i));
+        if (javaCmsg.get() == NULL) {
+            jniThrowNullPointerException(env, "msg_control element == null");
+            return false;
+        }
+        ScopedLocalRef<jbyteArray> data(env, reinterpret_cast<jbyteArray>(env->GetObjectField(javaCmsg.get(), dataFid)));
+        if (data.get() == NULL) {
+            jniThrowNullPointerException(env, "cmsg_data == null");
+            return false;
+        }
+        const size_t length = env->GetArrayLength(data.get());
+        const size_t start = control.size();
+        // Linux accepts much less control data, and the limit prevents an overflow of the size.
+        if (length > 1024 * 1024 || start > 1024 * 1024) {
+            errno = ENOBUFS;
+            throwErrnoException(env, "sendmsg");
+            return false;
+        }
+        control.resize(start + CMSG_SPACE(length));
+        cmsghdr cm = {};
+        cm.cmsg_len = CMSG_LEN(length);
+        cm.cmsg_level = env->GetIntField(javaCmsg.get(), levelFid);
+        cm.cmsg_type = env->GetIntField(javaCmsg.get(), typeFid);
+        memcpy(&control[start], &cm, sizeof(cm));
+        env->GetByteArrayRegion(data.get(), 0, length, reinterpret_cast<jbyte*>(control.data() + start + CMSG_LEN(0)));
+    }
+    msg.msg_control = control.data();
+    msg.msg_controllen = control.size();
+    return true;
+}
+
+static jint Linux_sendmsgImpl(JNIEnv* env, jobject, jobject javaFd, jobject javaName, jobjectArray javaControl, jobjectArray buffers, jintArray offsets, jintArray byteCounts, jint flags) {
+    msghdr msg = {};
+    std::vector<char> control;
+    if (!fillControl(env, javaControl, control, msg)) {
+        return -1;
+    }
+    sockaddr_storage ss = {};
+    if (javaName != NULL) {
+        if (!javaSocketAddressToSockaddr(env, javaName, ss, msg.msg_namelen)) {
+            return -1;
+        }
+        msg.msg_name = &ss;
+    }
+    IoVec<ScopedBytesRO> ioVec(env, env->GetArrayLength(buffers));
+    if (!ioVec.init(buffers, offsets, byteCounts)) {
+        return -1;
+    }
+    msg.msg_iov = ioVec.get();
+    msg.msg_iovlen = ioVec.size();
+
+    ssize_t rc = NET_FAILURE_RETRY(env, ssize_t, sendmsg, javaFd, &msg, flags);
+    if (rc == -1 && errno == EAFNOSUPPORT && isIPv4MappedAddress(reinterpret_cast<sockaddr*>(msg.msg_name))) {
+        // An IPv4 socket does not accept the mapped address, see NET_IPV4_FALLBACK.
+        env->ExceptionClear();
+        jobject javaInetAddress;
+        jint port;
+        javaInetSocketAddressToInetAddressAndPort(env, javaName, javaInetAddress, port);
+        if (!inetAddressToSockaddrVerbatim(env, javaInetAddress, port, ss, msg.msg_namelen)) {
+            return -1;
+        }
+        rc = NET_FAILURE_RETRY(env, ssize_t, sendmsg, javaFd, &msg, flags);
+    }
+    return rc;
 }
 
 static jint Linux_sendtoBytes(JNIEnv* env, jobject, jobject javaFd, jobject javaBytes, jint byteOffset, jint byteCount, jint flags, jobject javaInetAddress, jint port) {
@@ -2105,7 +2389,8 @@ static jint Linux_sendtoBytes(JNIEnv* env, jobject, jobject javaFd, jobject java
 }
 
 static jint Linux_sendtoBytesSocketAddress(JNIEnv* env, jobject, jobject javaFd, jobject javaBytes, jint byteOffset, jint byteCount, jint flags, jobject javaSocketAddress) {
-    if (env->IsInstanceOf(javaSocketAddress, JniConstants::inetSocketAddressClass)) {
+    if (javaSocketAddress != NULL &&
+            env->IsInstanceOf(javaSocketAddress, JniConstants::inetSocketAddressClass)) {
         // Use the InetAddress version so we get the benefit of NET_IPV4_FALLBACK.
         jobject javaInetAddress;
         jint port;
@@ -2121,11 +2406,19 @@ static jint Linux_sendtoBytesSocketAddress(JNIEnv* env, jobject, jobject javaFd,
 
     sockaddr_storage ss;
     socklen_t sa_len;
-    if (!javaSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len)) {
-        return -1;
+    const sockaddr* sa;
+
+    if (javaSocketAddress != NULL) {
+        if (!javaSocketAddressToSockaddr(env, javaSocketAddress, ss, sa_len)) {
+            return -1;
+        }
+
+        sa = reinterpret_cast<const sockaddr*>(&ss);
+    } else {
+        sa = NULL;
+        sa_len = 0;
     }
 
-    const sockaddr* sa = reinterpret_cast<const sockaddr*>(&ss);
     // We don't need the return value because we'll already have thrown.
     return NET_FAILURE_RETRY(env, ssize_t, sendto, javaFd, bytes.get() + byteOffset, byteCount, flags, sa, sa_len);
 }
@@ -2231,48 +2524,6 @@ static void Linux_setsockoptGroupReq(JNIEnv* env, jobject, jobject javaFd, jint 
     throwIfMinusOne(env, "setsockopt", rc);
 }
 
-static void Linux_setsockoptGroupSourceReq(JNIEnv* env, jobject, jobject javaFd, jint level, jint option, jobject javaGroupSourceReq) {
-    socklen_t sa_len;
-    struct group_source_req req;
-    memset(&req, 0, sizeof(req));
-
-    static jfieldID gsrInterfaceFid = env->GetFieldID(JniConstants::structGroupSourceReqClass, "gsr_interface", "I");
-    req.gsr_interface = env->GetIntField(javaGroupSourceReq, gsrInterfaceFid);
-    // Get the IPv4 or IPv6 multicast address to join or leave.
-    static jfieldID gsrGroupFid = env->GetFieldID(JniConstants::structGroupSourceReqClass, "gsr_group", "Ljava/net/InetAddress;");
-    ScopedLocalRef<jobject> javaGroup(env, env->GetObjectField(javaGroupSourceReq, gsrGroupFid));
-    if (!inetAddressToSockaddrVerbatim(env, javaGroup.get(), 0, req.gsr_group, sa_len)) {
-        return;
-    }
-
-    // Get the IPv4 or IPv6 multicast address to add to the filter.
-    static jfieldID gsrSourceFid = env->GetFieldID(JniConstants::structGroupSourceReqClass, "gsr_source", "Ljava/net/InetAddress;");
-    ScopedLocalRef<jobject> javaSource(env, env->GetObjectField(javaGroupSourceReq, gsrSourceFid));
-    if (!inetAddressToSockaddrVerbatim(env, javaSource.get(), 0, req.gsr_source, sa_len)) {
-        return;
-    }
-
-    int fd = jniGetFDFromFileDescriptor(env, javaFd);
-    int rc = TEMP_FAILURE_RETRY(setsockopt(fd, level, option, &req, sizeof(req)));
-    if (rc == -1 && errno == EINVAL) {
-        // Maybe we're a 32-bit binary talking to a 64-bit kernel?
-        // glibc doesn't automatically handle this.
-        // http://sourceware.org/bugzilla/show_bug.cgi?id=12080
-        struct group_source_req64 {
-            uint32_t gsr_interface;
-            uint32_t my_padding;
-            sockaddr_storage gsr_group;
-            sockaddr_storage gsr_source;
-        };
-        group_source_req64 req64;
-        req64.gsr_interface = req.gsr_interface;
-        memcpy(&req64.gsr_group, &req.gsr_group, sizeof(req.gsr_group));
-        memcpy(&req64.gsr_source, &req.gsr_source, sizeof(req.gsr_source));
-        rc = TEMP_FAILURE_RETRY(setsockopt(fd, level, option, &req64, sizeof(req64)));
-    }
-    throwIfMinusOne(env, "setsockopt", rc);
-}
-
 static void Linux_setsockoptLinger(JNIEnv* env, jobject, jobject javaFd, jint level, jint option, jobject javaLinger) {
     static jfieldID lOnoffFid = env->GetFieldID(JniConstants::structLingerClass, "l_onoff", "I");
     static jfieldID lLingerFid = env->GetFieldID(JniConstants::structLingerClass, "l_linger", "I");
@@ -2284,6 +2535,11 @@ static void Linux_setsockoptLinger(JNIEnv* env, jobject, jobject javaFd, jint le
 }
 
 static void Linux_setsockoptTimeval(JNIEnv* env, jobject, jobject javaFd, jint level, jint option, jobject javaTimeval) {
+    if (javaTimeval == nullptr) {
+        jniThrowNullPointerException(env, "null javaTimeval");
+        return;
+    }
+
     static jfieldID tvSecFid = env->GetFieldID(JniConstants::structTimevalClass, "tv_sec", "J");
     static jfieldID tvUsecFid = env->GetFieldID(JniConstants::structTimevalClass, "tv_usec", "J");
     int fd = jniGetFDFromFileDescriptor(env, javaFd);
@@ -2328,15 +2584,66 @@ static jobject Linux_socket(JNIEnv* env, jobject, jint domain, jint type, jint p
         protocol = htons(protocol);  // Packet sockets specify the protocol in host byte order.
     }
     int fd = throwIfMinusOne(env, "socket", TEMP_FAILURE_RETRY(socket(domain, type, protocol)));
-    return fd != -1 ? jniCreateFileDescriptor(env, fd) : NULL;
+    return createFileDescriptorIfOpen(env, fd);
+}
+
+static jlong Linux_splice(JNIEnv* env, jobject, jobject javaFdIn, jobject javaOffIn, jobject javaFdOut, jobject javaOffOut, jlong len, jint flags) {
+    int fdIn = jniGetFDFromFileDescriptor(env, javaFdIn);
+    int fdOut = jniGetFDFromFileDescriptor(env, javaFdOut);
+    int spliceErrno;
+
+    jlong offIn = (javaOffIn == NULL ? 0 : env->GetLongField(javaOffIn, int64RefValueFid));
+    jlong offOut = (javaOffOut == NULL ? 0 : env->GetLongField(javaOffOut, int64RefValueFid));
+    jlong ret = -1;
+    do {
+        bool wasSignaled = false;
+        {
+            AsynchronousCloseMonitor monitorIn(fdIn);
+            AsynchronousCloseMonitor monitorOut(fdOut);
+            ret = splice(fdIn, (javaOffIn == NULL ? NULL : &offIn),
+                   fdOut, (javaOffOut == NULL ? NULL : &offOut),
+                   len, flags);
+            spliceErrno = errno;
+            wasSignaled = monitorIn.wasSignaled() || monitorOut.wasSignaled();
+        }
+        if (wasSignaled) {
+            jniThrowException(env, "java/io/InterruptedIOException", "splice interrupted");
+            ret = -1;
+            break;
+        }
+        if (ret == -1 && spliceErrno != EINTR) {
+            throwErrnoException(env, "splice");
+            break;
+        }
+    } while (ret == -1);
+    if (ret == -1) {
+        /* If the syscall failed, re-set errno: throwing an exception might have modified it. */
+        errno = spliceErrno;
+    } else {
+        if (javaOffIn != NULL) {
+            env->SetLongField(javaOffIn, int64RefValueFid, offIn);
+        }
+        if (javaOffOut != NULL) {
+            env->SetLongField(javaOffOut, int64RefValueFid, offOut);
+        }
+    }
+    return ret;
 }
 
 static void Linux_socketpair(JNIEnv* env, jobject, jint domain, jint type, jint protocol, jobject javaFd1, jobject javaFd2) {
     int fds[2];
-    int rc = throwIfMinusOne(env, "socketpair", TEMP_FAILURE_RETRY(socketpair(domain, type, protocol, fds)));
-    if (rc != -1) {
-        jniSetFileDescriptorOfFD(env, javaFd1, fds[0]);
-        jniSetFileDescriptorOfFD(env, javaFd2, fds[1]);
+    // Fail fast to avoid leaking file descriptors if either FileDescriptor is null.
+    if (javaFd1 == nullptr) {
+        jniThrowNullPointerException(env, "null fd1");
+    } else if (javaFd2 == nullptr) {
+        jniThrowNullPointerException(env, "null fd2");
+    } else {
+        int rc = throwIfMinusOne(env, "socketpair",
+                TEMP_FAILURE_RETRY(socketpair(domain, type, protocol, fds)));
+        if (rc != -1) {
+            jniSetFileDescriptorOfFD(env, javaFd1, fds[0]);
+            jniSetFileDescriptorOfFD(env, javaFd2, fds[1]);
+        }
     }
 }
 
@@ -2409,6 +2716,7 @@ static jobject Linux_uname(JNIEnv* env, jobject) {
     if (TEMP_FAILURE_RETRY(uname(&buf)) == -1) {
         return NULL; // Can't happen.
     }
+    strcpy(buf.nodename, "localhost");
     return makeStructUtsname(env, buf);
 }
 
@@ -2431,9 +2739,8 @@ static void Linux_unsetenv(JNIEnv* env, jobject, jstring javaName) {
 static jint Linux_waitpid(JNIEnv* env, jobject, jint pid, jobject javaStatus, jint options) {
     int status;
     int rc = throwIfMinusOne(env, "waitpid", TEMP_FAILURE_RETRY(waitpid(pid, &status, options)));
-    if (rc != -1) {
-        static jfieldID valueFid = env->GetFieldID(JniConstants::mutableIntClass, "value", "I");
-        env->SetIntField(javaStatus, valueFid, status);
+    if (javaStatus != NULL && rc != -1) {
+        env->SetIntField(javaStatus, int32RefValueFid, status);
     }
     return rc;
 }
@@ -2458,6 +2765,10 @@ static jint Linux_writev(JNIEnv* env, jobject, jobject javaFd, jobjectArray buff
     { #functionName, signature, reinterpret_cast<void*>(className ## _ ## functionName ## variant) }
 
 static JNINativeMethod gMethods[] = {
+    NATIVE_METHOD(Linux, android_fdsan_exchange_owner_tag, "(Ljava/io/FileDescriptor;JJ)V"),
+    NATIVE_METHOD(Linux, android_fdsan_get_owner_tag, "(Ljava/io/FileDescriptor;)J"),
+    NATIVE_METHOD(Linux, android_fdsan_get_tag_type, "(J)Ljava/lang/String;"),
+    NATIVE_METHOD(Linux, android_fdsan_get_tag_value, "(J)J"),
     NATIVE_METHOD(Linux, accept, "(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;)Ljava/io/FileDescriptor;"),
     NATIVE_METHOD(Linux, access, "(Ljava/lang/String;I)Z"),
     NATIVE_METHOD(Linux, android_getaddrinfo, "(Ljava/lang/String;Landroid/system/StructAddrinfo;I)[Ljava/net/InetAddress;"),
@@ -2479,7 +2790,6 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, execve, "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V"),
     NATIVE_METHOD(Linux, fchmod, "(Ljava/io/FileDescriptor;I)V"),
     NATIVE_METHOD(Linux, fchown, "(Ljava/io/FileDescriptor;II)V"),
-    NATIVE_METHOD(Linux, fcntlFlock, "(Ljava/io/FileDescriptor;ILandroid/system/StructFlock;)I"),
     NATIVE_METHOD(Linux, fcntlInt, "(Ljava/io/FileDescriptor;II)I"),
     NATIVE_METHOD(Linux, fcntlVoid, "(Ljava/io/FileDescriptor;I)I"),
     NATIVE_METHOD(Linux, fdatasync, "(Ljava/io/FileDescriptor;)V"),
@@ -2516,7 +2826,7 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, inet_pton, "(ILjava/lang/String;)Ljava/net/InetAddress;"),
     NATIVE_METHOD(Linux, ioctlFlags, "(Ljava/io/FileDescriptor;Ljava/lang/String;)I"),
     NATIVE_METHOD(Linux, ioctlInetAddress, "(Ljava/io/FileDescriptor;ILjava/lang/String;)Ljava/net/InetAddress;"),
-    NATIVE_METHOD(Linux, ioctlInt, "(Ljava/io/FileDescriptor;ILandroid/util/MutableInt;)I"),
+    NATIVE_METHOD(Linux, ioctlInt, "(Ljava/io/FileDescriptor;I)I"),
     NATIVE_METHOD(Linux, ioctlMTU, "(Ljava/io/FileDescriptor;Ljava/lang/String;)I"),
     NATIVE_METHOD(Linux, isatty, "(Ljava/io/FileDescriptor;)Z"),
     NATIVE_METHOD(Linux, kill, "(II)V"),
@@ -2529,6 +2839,7 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, mincore, "(JJ[B)V"),
     NATIVE_METHOD(Linux, mkdir, "(Ljava/lang/String;I)V"),
     NATIVE_METHOD(Linux, mkfifo, "(Ljava/lang/String;I)V"),
+    NATIVE_METHOD(Linux, memfd_create, "(Ljava/lang/String;I)Ljava/io/FileDescriptor;"),
     NATIVE_METHOD(Linux, mlock, "(JJ)V"),
     NATIVE_METHOD(Linux, mmap, "(JJIILjava/io/FileDescriptor;J)J"),
     NATIVE_METHOD(Linux, msync, "(JJI)V"),
@@ -2546,10 +2857,12 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, realpath, "(Ljava/lang/String;)Ljava/lang/String;"),
     NATIVE_METHOD(Linux, readv, "(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I"),
     NATIVE_METHOD(Linux, recvfromBytes, "(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetSocketAddress;)I"),
+    NATIVE_METHOD(Linux, recvmsgImpl, "(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;Ljava/net/SocketAddress;[Ljava/lang/Object;[I[II)I"),
     NATIVE_METHOD(Linux, remove, "(Ljava/lang/String;)V"),
     NATIVE_METHOD(Linux, removexattr, "(Ljava/lang/String;Ljava/lang/String;)V"),
     NATIVE_METHOD(Linux, rename, "(Ljava/lang/String;Ljava/lang/String;)V"),
-    NATIVE_METHOD(Linux, sendfile, "(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;Landroid/util/MutableLong;J)J"),
+    NATIVE_METHOD(Linux, sendfile, "(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;J)J"),
+    NATIVE_METHOD(Linux, sendmsgImpl, "(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;[Landroid/system/StructCmsghdr;[Ljava/lang/Object;[I[II)I"),
     NATIVE_METHOD(Linux, sendtoBytes, "(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetAddress;I)I"),
     NATIVE_METHOD_OVERLOAD(Linux, sendtoBytes, "(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/SocketAddress;)I", SocketAddress),
     NATIVE_METHOD(Linux, setegid, "(I)V"),
@@ -2565,7 +2878,6 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, setsockoptInt, "(Ljava/io/FileDescriptor;III)V"),
     NATIVE_METHOD(Linux, setsockoptIpMreqn, "(Ljava/io/FileDescriptor;III)V"),
     NATIVE_METHOD(Linux, setsockoptGroupReq, "(Ljava/io/FileDescriptor;IILandroid/system/StructGroupReq;)V"),
-    NATIVE_METHOD(Linux, setsockoptGroupSourceReq, "(Ljava/io/FileDescriptor;IILandroid/system/StructGroupSourceReq;)V"),
     NATIVE_METHOD(Linux, setsockoptLinger, "(Ljava/io/FileDescriptor;IILandroid/system/StructLinger;)V"),
     NATIVE_METHOD(Linux, setsockoptTimeval, "(Ljava/io/FileDescriptor;IILandroid/system/StructTimeval;)V"),
     NATIVE_METHOD(Linux, setuid, "(I)V"),
@@ -2573,6 +2885,7 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, shutdown, "(Ljava/io/FileDescriptor;I)V"),
     NATIVE_METHOD(Linux, socket, "(III)Ljava/io/FileDescriptor;"),
     NATIVE_METHOD(Linux, socketpair, "(IIILjava/io/FileDescriptor;Ljava/io/FileDescriptor;)V"),
+    NATIVE_METHOD(Linux, splice, "(Ljava/io/FileDescriptor;Landroid/system/Int64Ref;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;JI)J"),
     NATIVE_METHOD(Linux, stat, "(Ljava/lang/String;)Landroid/system/StructStat;"),
     NATIVE_METHOD(Linux, statvfs, "(Ljava/lang/String;)Landroid/system/StructStatVfs;"),
     NATIVE_METHOD(Linux, strerror, "(I)Ljava/lang/String;"),
@@ -2585,10 +2898,15 @@ static JNINativeMethod gMethods[] = {
     NATIVE_METHOD(Linux, uname, "()Landroid/system/StructUtsname;"),
     NATIVE_METHOD(Linux, unlink, "(Ljava/lang/String;)V"),
     NATIVE_METHOD(Linux, unsetenv, "(Ljava/lang/String;)V"),
-    NATIVE_METHOD(Linux, waitpid, "(ILandroid/util/MutableInt;I)I"),
+    NATIVE_METHOD(Linux, waitpid, "(ILandroid/system/Int32Ref;I)I"),
     NATIVE_METHOD(Linux, writeBytes, "(Ljava/io/FileDescriptor;Ljava/lang/Object;II)I"),
     NATIVE_METHOD(Linux, writev, "(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I"),
 };
 void register_libcore_io_Linux(JNIEnv* env) {
+    ScopedLocalRef<jclass> int32RefClass(env, env->FindClass("android/system/Int32Ref"));
+    int32RefValueFid = env->GetFieldID(int32RefClass.get(), "value", "I");
+    ScopedLocalRef<jclass> int64RefClass(env, env->FindClass("android/system/Int64Ref"));
+    int64RefValueFid = env->GetFieldID(int64RefClass.get(), "value", "J");
+
     jniRegisterNativeMethods(env, "libcore/io/Linux", gMethods, NELEM(gMethods));
 }

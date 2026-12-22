@@ -16,9 +16,11 @@
 
 #include "dalvik_system_VMRuntime.h"
 
-#ifdef ART_TARGET_ANDROID
+#ifdef __linux__
 #include <sys/resource.h>
 #include <sys/time.h>
+#endif
+#ifdef ART_TARGET_ANDROID
 extern "C" void android_set_application_target_sdk_version(uint32_t version);
 #endif
 #include <inttypes.h>
@@ -685,7 +687,7 @@ static jboolean VMRuntime_didPruneDalvikCache(JNIEnv* env ATTRIBUTE_UNUSED,
 
 static void VMRuntime_setSystemDaemonThreadPriority(JNIEnv* env ATTRIBUTE_UNUSED,
                                                     jclass klass ATTRIBUTE_UNUSED) {
-#ifdef ART_TARGET_ANDROID
+#ifdef __linux__
   Thread* self = Thread::Current();
   DCHECK(self != nullptr);
   pid_t tid = self->GetTid();

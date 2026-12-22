@@ -1361,6 +1361,16 @@ void UnstartedRuntime::UnstartedStringFactoryNewStringFromChars(
   result->SetL(mirror::String::AllocFromCharArray<true>(self, char_count, h_char_array, offset, allocator));
 }
 
+void UnstartedRuntime::UnstartedStringFactoryNewStringFromUtf8Bytes(
+    Thread* self, ShadowFrame* shadow_frame, JValue* result, size_t arg_offset) {
+  jint offset = shadow_frame->GetVReg(arg_offset + 1);
+  jint byte_count = shadow_frame->GetVReg(arg_offset + 2);
+  StackHandleScope<1> hs(self);
+  Handle<mirror::ByteArray> h_byte_array(
+      hs.NewHandle(shadow_frame->GetVRegReference(arg_offset)->AsByteArray()));
+  result->SetL(mirror::String::AllocFromUtf8ByteArray(self, h_byte_array, offset, byte_count));
+}
+
 // This allows creating the new style of String objects during compilation.
 void UnstartedRuntime::UnstartedStringFactoryNewStringFromString(
     Thread* self, ShadowFrame* shadow_frame, JValue* result, size_t arg_offset) {

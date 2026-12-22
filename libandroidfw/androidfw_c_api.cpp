@@ -442,6 +442,24 @@ extern "C" ssize_t ResXMLParser_indexOfStyle(const struct ResXMLParser *parser)
   return parserPtr->indexOfStyle();
 }
 
+extern "C" int32_t ResXMLParser_getTextID(const struct ResXMLParser *parser)
+{
+  const android::ResXMLParser *parserPtr = reinterpret_cast<const android::ResXMLParser *>(parser);
+  return parserPtr->getTextID();
+}
+
+extern "C" int32_t ResXMLParser_getElementNamespaceID(const struct ResXMLParser *parser)
+{
+  const android::ResXMLParser *parserPtr = reinterpret_cast<const android::ResXMLParser *>(parser);
+  return parserPtr->getElementNamespaceID();
+}
+
+extern "C" int32_t ResXMLParser_getAttributeNamespaceID(const struct ResXMLParser *parser, size_t idx)
+{
+  const android::ResXMLParser *parserPtr = reinterpret_cast<const android::ResXMLParser *>(parser);
+  return parserPtr->getAttributeNamespaceID(idx);
+}
+
 extern "C" void ResXMLParser_getAttributeValue(const struct ResXMLParser *parser, size_t idx, struct Res_value *outValue)
 {
   const android::ResXMLParser *parserPtr = reinterpret_cast<const android::ResXMLParser *>(parser);

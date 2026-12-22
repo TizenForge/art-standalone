@@ -27,6 +27,7 @@ package java.lang;
 
 import dalvik.annotation.optimization.FastNative;
 import android.system.ErrnoException;
+import android.system.OsConstants;
 import android.system.StructPasswd;
 import android.system.StructUtsname;
 import dalvik.system.VMRuntime;
@@ -41,7 +42,6 @@ import java.util.Properties;
 import java.util.PropertyPermission;
 import libcore.icu.ICU;
 import libcore.io.Libcore;
-import libcore.util.TimeZoneDataFiles;
 
 import sun.reflect.CallerSensitive;
 import sun.security.util.SecurityConstants;
@@ -977,7 +977,11 @@ public final class System {
             StructPasswd passwd = Libcore.os.getpwuid(Libcore.os.getuid());
             p.put("user.name", passwd.pw_name);
         } catch (ErrnoException exception) {
-            throw new AssertionError(exception);
+            // A Tizen app user has no passwd entry, and getpwuid_r then gives no error number.
+            if (exception.errno != 0 && exception.errno != OsConstants.ENOENT) {
+                throw new AssertionError(exception);
+            }
+            p.put("user.name", "");
         }
 
         StructUtsname info = Libcore.os.uname();
@@ -993,13 +997,6 @@ public final class System {
         p.put("android.icu.library.version", ICU.getIcuVersion());
         p.put("android.icu.unicode.version", ICU.getUnicodeVersion());
         p.put("android.icu.cldr.version", ICU.getCldrVersion());
-
-        // Property override for ICU4J : this is the location of the ICU4C data. This
-        // is prioritized over the properties in ICUConfig.properties. The issue with using
-        // that is that it doesn't play well with jarjar and it needs complicated build rules
-        // to change its default value.
-        String icuDataPath = TimeZoneDataFiles.generateIcuDataPath();
-        p.put("android.icu.impl.ICUBinary.dataPath", icuDataPath);
 
         parsePropertyAssignments(p, specialProperties());
 

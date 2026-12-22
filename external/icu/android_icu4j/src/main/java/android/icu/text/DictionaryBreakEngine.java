@@ -1,6 +1,6 @@
 /* GENERATED SOURCE. DO NOT MODIFY. */
 // © 2016 and later: Unicode, Inc. and others.
-// License & terms of use: http://www.unicode.org/copyright.html#License
+// License & terms of use: http://www.unicode.org/copyright.html
 /*
  *******************************************************************************
  * Copyright (C) 2014, International Business Machines Corporation and         *
@@ -10,7 +10,6 @@
 package android.icu.text;
 
 import java.text.CharacterIterator;
-import java.util.BitSet;
 
 import android.icu.impl.CharacterIteration;
 
@@ -90,10 +89,17 @@ abstract class DictionaryBreakEngine implements LanguageBreakEngine {
      *  For internal use only.
      * @hide draft / provisional / internal are hidden on Android
      */
-    static class DequeI {
+    static class DequeI implements Cloneable {
         private int[] data = new int[50];
         private int lastIdx = 4;   // or base of stack. Index of element.
         private int firstIdx = 4;  // or Top of Stack. Index of element + 1.
+
+        @Override
+        public Object clone() throws CloneNotSupportedException {
+            DequeI result = (DequeI)super.clone();
+            result.data = data.clone();
+            return result;
+        }
 
         int size() {
             return firstIdx - lastIdx;
@@ -151,31 +157,34 @@ abstract class DictionaryBreakEngine implements LanguageBreakEngine {
             }
             return false;
         }
-    }
 
-    UnicodeSet fSet = new UnicodeSet();
-    private BitSet fTypes = new BitSet(32);
+        int elementAt(int i) {
+            assert i < size();
+            return data[lastIdx + i];
+        }
 
-    /**
-     * @param breakTypes The types of break iterators that can use this engine.
-     *  For example, BreakIterator.KIND_LINE
-     */
-    public DictionaryBreakEngine(Integer... breakTypes) {
-        for (Integer type: breakTypes) {
-            fTypes.set(type);
+        void removeAllElements() {
+            lastIdx = firstIdx = 4;
         }
     }
 
+    UnicodeSet fSet = new UnicodeSet();
+
+    /**
+     *  Constructor
+     */
+    public DictionaryBreakEngine() {
+    }
+
     @Override
-    public boolean handles(int c, int breakType) {
-        return fTypes.get(breakType) &&  // this type can use us
-                fSet.contains(c);        // we recognize the character
+    public boolean handles(int c) {
+        return fSet.contains(c);        // we recognize the character
     }
 
     @Override
     public int findBreaks(CharacterIterator text, int startPos, int endPos,
-            boolean reverse, int breakType, DequeI foundBreaks) {
-         int result = 0;
+            DequeI foundBreaks) {
+        int result = 0;
 
          // Find the span of characters included in the set.
          //   The span to break begins at the current position int the text, and
@@ -186,23 +195,12 @@ abstract class DictionaryBreakEngine implements LanguageBreakEngine {
         int rangeStart;
         int rangeEnd;
         int c = CharacterIteration.current32(text);
-        if (reverse) {
-            boolean isDict = fSet.contains(c);
-            while ((current = text.getIndex()) > startPos && isDict) {
-                c = CharacterIteration.previous32(text);
-                isDict = fSet.contains(c);
-            }
-            rangeStart = (current < startPos) ? startPos :
-                                                current + (isDict ? 0 : 1);
-            rangeEnd = start + 1;
-        } else {
-            while ((current = text.getIndex()) < endPos && fSet.contains(c)) {
-                CharacterIteration.next32(text);
-                c = CharacterIteration.current32(text);
-            }
-            rangeStart = start;
-            rangeEnd = current;
+        while ((current = text.getIndex()) < endPos && fSet.contains(c)) {
+            CharacterIteration.next32(text);
+            c = CharacterIteration.current32(text);
         }
+        rangeStart = start;
+        rangeEnd = current;
 
         result = divideUpDictionaryRange(text, rangeStart, rangeEnd, foundBreaks);
         text.setIndex(current);

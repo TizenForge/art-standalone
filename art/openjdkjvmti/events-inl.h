@@ -469,29 +469,35 @@ inline void EventHandler::DispatchClassLoadOrPrepareEvent(art::Thread* thread,
 }
 
 template <>
-inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kClassLoad>(art::Thread* thread,
-                                                                   JNIEnv* jnienv,
-                                                                   jthread jni_thread,
-                                                                   jclass klass) const {
+inline void EventHandler::DispatchEvent<
+    ArtJvmtiEvent::kClassLoad, jthread, jclass>(
+    art::Thread* thread,
+    JNIEnv* jnienv,
+    jthread jni_thread,
+    jclass klass) const {
   DispatchClassLoadOrPrepareEvent<ArtJvmtiEvent::kClassLoad>(thread, jnienv, jni_thread, klass);
 }
 template <>
-inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kClassPrepare>(art::Thread* thread,
-                                                                      JNIEnv* jnienv,
-                                                                      jthread jni_thread,
-                                                                      jclass klass) const {
+inline void EventHandler::DispatchEvent<
+    ArtJvmtiEvent::kClassPrepare, jthread, jclass>(
+    art::Thread* thread,
+    JNIEnv* jnienv,
+    jthread jni_thread,
+    jclass klass) const {
   DispatchClassLoadOrPrepareEvent<ArtJvmtiEvent::kClassPrepare>(thread, jnienv, jni_thread, klass);
 }
 
 // Need to give a custom specialization for NativeMethodBind since it has to deal with an out
 // variable.
 template <>
-inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kNativeMethodBind>(art::Thread* thread,
-                                                                          JNIEnv* jnienv,
-                                                                          jthread jni_thread,
-                                                                          jmethodID method,
-                                                                          void* cur_method,
-                                                                          void** new_method) const {
+inline void EventHandler::DispatchEvent<
+    ArtJvmtiEvent::kNativeMethodBind, jthread, jmethodID, void*, void**>(
+    art::Thread* thread,
+    JNIEnv* jnienv,
+    jthread jni_thread,
+    jmethodID method,
+    void* cur_method,
+    void** new_method) const {
   art::ScopedThreadStateChange stsc(thread, art::ThreadState::kNative);
   std::vector<impl::EventHandlerFunc<ArtJvmtiEvent::kNativeMethodBind>> events =
       CollectEvents<ArtJvmtiEvent::kNativeMethodBind>(thread,
@@ -520,7 +526,9 @@ inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kNativeMethodBind>(art::T
 // ClassFileLoadHook event types is the same, and in the DispatchClassFileLoadHookEvent helper.
 // The following two DispatchEvent specializations dispatch to it.
 template <>
-inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kClassFileLoadHookRetransformable>(
+inline void EventHandler::DispatchEvent<
+    ArtJvmtiEvent::kClassFileLoadHookRetransformable, jclass, jobject, const char*, jobject,
+    jint, const unsigned char*, jint*, unsigned char**>(
     art::Thread* thread,
     JNIEnv* jnienv,
     jclass class_being_redefined,
@@ -545,7 +553,9 @@ inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kClassFileLoadHookRetrans
 }
 
 template <>
-inline void EventHandler::DispatchEvent<ArtJvmtiEvent::kClassFileLoadHookNonRetransformable>(
+inline void EventHandler::DispatchEvent<
+    ArtJvmtiEvent::kClassFileLoadHookNonRetransformable, jclass, jobject, const char*, jobject,
+    jint, const unsigned char*, jint*, unsigned char**>(
     art::Thread* thread,
     JNIEnv* jnienv,
     jclass class_being_redefined,

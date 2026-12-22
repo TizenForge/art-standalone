@@ -1,6 +1,6 @@
 /* GENERATED SOURCE. DO NOT MODIFY. */
 // © 2016 and later: Unicode, Inc. and others.
-// License & terms of use: http://www.unicode.org/copyright.html#License
+// License & terms of use: http://www.unicode.org/copyright.html
 /*
 *******************************************************************************
 *   Copyright (C) 2007-2016, International Business Machines
@@ -49,6 +49,9 @@ public final class DateNumberFormat extends NumberFormat {
     private int minIntDigits;
 
     public DateNumberFormat(ULocale loc, String digitString, String nsName) {
+        if (digitString.length() > 10) {
+            throw new UnsupportedOperationException("DateNumberFormat does not support digits out of BMP.");
+        }
         initialize(loc,digitString,nsName);
     }
 

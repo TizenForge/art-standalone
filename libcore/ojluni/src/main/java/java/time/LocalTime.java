@@ -339,6 +339,23 @@ public final class LocalTime
 
     //-----------------------------------------------------------------------
     /**
+     * Obtains an instance of {@code LocalTime} from an {@code Instant} and zone ID.
+     *
+     * @param instant  the instant to create the time from, not null
+     * @param zone  the time-zone, which may be an offset, not null
+     * @return the local time, not null
+     * @since 9
+     */
+    public static LocalTime ofInstant(Instant instant, ZoneId zone) {
+        Objects.requireNonNull(instant, "instant");
+        Objects.requireNonNull(zone, "zone");
+        ZoneOffset offset = zone.getRules().getOffset(instant);
+        long localSecond = instant.getEpochSecond() + offset.getTotalSeconds();
+        int secsOfDay = (int) Math.floorMod(localSecond, SECONDS_PER_DAY);
+        return ofNanoOfDay(secsOfDay * NANOS_PER_SECOND + instant.getNano());
+    }
+
+    /**
      * Obtains an instance of {@code LocalTime} from a second-of-day value.
      * <p>
      * This returns a {@code LocalTime} with the specified second-of-day.
@@ -1435,6 +1452,21 @@ public final class LocalTime
     }
 
     //-----------------------------------------------------------------------
+    /**
+     * Converts this {@code LocalTime} to the number of seconds since the epoch of
+     * 1970-01-01T00:00:00Z.
+     *
+     * @param date  the local date, not null
+     * @param offset  the zone offset, not null
+     * @return the number of seconds since the epoch, may be negative
+     * @since 9
+     */
+    public long toEpochSecond(LocalDate date, ZoneOffset offset) {
+        Objects.requireNonNull(date, "date");
+        Objects.requireNonNull(offset, "offset");
+        return date.toEpochDay() * SECONDS_PER_DAY + toSecondOfDay() - offset.getTotalSeconds();
+    }
+
     /**
      * Extracts the time as seconds of day,
      * from {@code 0} to {@code 24 * 60 * 60 - 1}.

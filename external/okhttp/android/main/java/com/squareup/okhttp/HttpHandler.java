@@ -17,8 +17,11 @@
 
 package com.squareup.okhttp;
 
-import com.squareup.okhttp.internal.URLFilter;
+
 import libcore.net.NetworkSecurityPolicy;
+
+import com.squareup.okhttp.internal.URLFilter;
+
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
@@ -39,6 +42,9 @@ public class HttpHandler extends URLStreamHandler {
 
     private final ConfigAwareConnectionPool configAwareConnectionPool =
             ConfigAwareConnectionPool.getInstance();
+
+    public HttpHandler() {
+    }
 
     @Override protected URLConnection openConnection(URL url) throws IOException {
         return newOkUrlFactory(null /* proxy */).open(url);
@@ -98,7 +104,7 @@ public class HttpHandler extends URLStreamHandler {
 
         // Use the installed NetworkSecurityPolicy to determine which requests are permitted over
         // http.
-        okUrlFactory.setUrlFilter(CLEARTEXT_FILTER);
+        OkUrlFactories.setUrlFilter(okUrlFactory, CLEARTEXT_FILTER);
 
         ResponseCache responseCache = ResponseCache.getDefault();
         if (responseCache != null) {

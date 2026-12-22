@@ -2068,6 +2068,24 @@ bool ImageSpace::LoadBootImage(
     }
   }
 
+  // Another process can generate or prune the same files, so hold a lock until the image is loaded.
+  // The lock is on the folder because the pruning deletes all files in it.
+  ScopedFlock cache_lock;
+  if (!loader.HasSystem() && loader.DalvikCacheExists() &&
+      Runtime::Current()->IsImageDex2OatEnabled()) {
+    std::string lock_error_msg;
+    cache_lock = LockedFile::Open(
+        loader.GetDalvikCache().c_str(), O_RDONLY, /* block= */ true, &lock_error_msg);
+    if (cache_lock == nullptr) {
+      LOG(WARNING) << "Cannot lock the dalvik cache: " << lock_error_msg;
+    } else {
+      loader.FindImageFiles();
+      if (try_load_from_cache()) {
+        return true;
+      }
+    }
+  }
+
   // Step 3: We do not have an existing image in /system,
   //         so generate an image into the dalvik cache.
   if (!loader.HasSystem() && loader.DalvikCacheExists()) {

@@ -337,19 +337,32 @@ abstract class X509CRLImpl
 
             if (sigAlgParams == null)
             {
-                checkSignature(key, sig, null, this.getSignature());
+                checkSignature(key, sig, null, getOctetSignature());
             }
             else
             {
                 try
                 {
-                    checkSignature(key, sig, ASN1Primitive.fromByteArray(sigAlgParams), this.getSignature());
+                    checkSignature(key, sig, ASN1Primitive.fromByteArray(sigAlgParams), getOctetSignature());
                 }
                 catch (IOException e)
                 {
                     throw new SignatureException("cannot decode signature parameters: " + e.getMessage());
                 }
             }
+        }
+    }
+
+    // The JDK path validator handles only checked exceptions.
+    private byte[] getOctetSignature() throws SignatureException
+    {
+        try
+        {
+            return this.getSignature();
+        }
+        catch (IllegalStateException e)
+        {
+            throw new SignatureException("malformed signature: " + e.getMessage());
         }
     }
 

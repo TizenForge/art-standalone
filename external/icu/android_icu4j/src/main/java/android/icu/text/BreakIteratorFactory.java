@@ -1,6 +1,6 @@
 /* GENERATED SOURCE. DO NOT MODIFY. */
 // © 2016 and later: Unicode, Inc. and others.
-// License & terms of use: http://www.unicode.org/copyright.html#License
+// License & terms of use: http://www.unicode.org/copyright.html
 /*
  *******************************************************************************
  * Copyright (C) 2002-2016, International Business Machines Corporation and
@@ -162,14 +162,13 @@ final class BreakIteratorFactory extends BreakIterator.BreakIteratorServiceShim 
         // TODO: Determine valid and actual locale correctly.
         ULocale uloc = ULocale.forLocale(rb.getLocale());
         iter.setLocale(uloc, uloc);
-        iter.setBreakType(kind);
 
         // filtered break
         if (kind == BreakIterator.KIND_SENTENCE) {
             final String ssKeyword = locale.getKeywordValue("ss");
             if (ssKeyword != null && ssKeyword.equals("standard")) {
                 final ULocale base = new ULocale(locale.getBaseName());
-                return FilteredBreakIteratorBuilder.createInstance(base).build(iter);
+                return FilteredBreakIteratorBuilder.getInstance(base).wrapIteratorWithFilter(iter);
             }
         }
 

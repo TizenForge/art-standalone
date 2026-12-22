@@ -18,7 +18,7 @@
 
 #include "android-base/stringprintf.h"
 #include "nativehelper/scoped_local_ref.h"
-#include "../../bionic_translation/linker/dlfcn.h"
+#include "../../bionic-translation/linker/dlfcn.h"
 
 #include "base/logging.h"
 #include "base/strlcpy.h"
@@ -146,7 +146,7 @@ std::ostream& operator<<(std::ostream &os, AgentSpec const& m) {
 
 void* Agent::FindSymbol(const std::string& name) const {
   CHECK(dlopen_handle_ != nullptr) << "Cannot find symbols in an unloaded agent library " << this;
-  return dlsym(dlopen_handle_, name.c_str());
+  return bionic_dlsym(dlopen_handle_, name.c_str());
 }
 
 // TODO Lock some stuff probably.

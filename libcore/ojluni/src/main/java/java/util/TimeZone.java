@@ -40,6 +40,8 @@
 package java.util;
 
 import org.apache.harmony.luni.internal.util.TimezoneGetter;
+import com.android.i18n.timezone.ZoneInfoData;
+import com.android.i18n.timezone.ZoneInfoDb;
 import android.icu.text.TimeZoneNames;
 import java.io.File;
 import java.io.IOException;
@@ -52,6 +54,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import libcore.io.IoUtils;
+import libcore.util.ZoneInfo;
 
 /**
  * <code>TimeZone</code> represents a time zone offset, and also figures out daylight
@@ -559,8 +562,7 @@ abstract public class TimeZone implements Serializable, Cloneable {
      * @return the specified <code>TimeZone</code>, or the GMT zone if the given ID
      * cannot be understood.
      */
-    // Android-changed: param s/ID/id; use ZoneInfoDB instead of ZoneInfo class.
-    // ATL-changed: get timezones from ICU instead of /system/usr/share/zoneinfo/tzdata.
+    // Android-changed: param s/ID/id; use ZoneInfoDb instead of ZoneInfo class.
     public static synchronized TimeZone getTimeZone(String id) {
         if (id == null) {
             throw new NullPointerException("id == null");
@@ -576,8 +578,10 @@ abstract public class TimeZone implements Serializable, Cloneable {
             }
         }
 
-        // In the bundled ICU zone rules?
-        TimeZone zone = IcuTimeZone.forId(id);
+        // In the database?
+
+        ZoneInfoData zoneInfoData = ZoneInfoDb.getInstance().makeZoneInfoData(id);
+        TimeZone zone = zoneInfoData == null ? null : ZoneInfo.createZoneInfo(zoneInfoData);
 
         // Custom time zone?
         if (zone == null && id.length() > 3 && id.startsWith("GMT")) {
@@ -665,7 +669,7 @@ abstract public class TimeZone implements Serializable, Cloneable {
      * @see #getRawOffset()
      */
     public static synchronized String[] getAvailableIDs(int rawOffset) {
-        return android.icu.util.TimeZone.getAvailableIDs(rawOffset);
+        return ZoneInfoDb.getInstance().getAvailableIDs(rawOffset);
     }
 
     /**
@@ -673,7 +677,7 @@ abstract public class TimeZone implements Serializable, Cloneable {
      * @return an array of IDs.
      */
     public static synchronized String[] getAvailableIDs() {
-        return android.icu.util.TimeZone.getAvailableIDs();
+        return ZoneInfoDb.getInstance().getAvailableIDs();
     }
 
     /**
@@ -744,7 +748,7 @@ abstract public class TimeZone implements Serializable, Cloneable {
         }
         defaultTimeZone = timeZone != null ? (TimeZone) timeZone.clone() : null;
         // Android-changed: notify ICU4J of changed default TimeZone.
-        android.icu.util.TimeZone.clearCachedDefault();
+        com.android.icu.util.ExtendedTimeZone.clearDefaultTimeZone();
     }
 
     /**

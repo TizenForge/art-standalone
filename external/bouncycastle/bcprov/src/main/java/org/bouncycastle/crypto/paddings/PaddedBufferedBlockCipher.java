@@ -5,6 +5,7 @@ import org.bouncycastle.crypto.CipherParameters;
 import org.bouncycastle.crypto.DataLengthException;
 import org.bouncycastle.crypto.DefaultBufferedBlockCipher;
 import org.bouncycastle.crypto.InvalidCipherTextException;
+import org.bouncycastle.crypto.MultiBlockCipher;
 import org.bouncycastle.crypto.OutputLengthException;
 import org.bouncycastle.crypto.params.ParametersWithRandom;
 
@@ -208,6 +209,18 @@ public class PaddedBufferedBlockCipher
             bufOff = 0;
             len -= gapLen;
             inOff += gapLen;
+
+            if (len > buf.length && cipher instanceof MultiBlockCipher
+                && ((MultiBlockCipher)cipher).getMultiBlockSize() == blockSize)
+            {
+                // The last block stays in the buffer, because it can be the padding.
+                int blockCount = (len - 1) / blockSize;
+
+                resultLen += ((MultiBlockCipher)cipher).processBlocks(in, inOff, blockCount, out, outOff + resultLen);
+
+                len -= blockCount * blockSize;
+                inOff += blockCount * blockSize;
+            }
 
             while (len > buf.length)
             {

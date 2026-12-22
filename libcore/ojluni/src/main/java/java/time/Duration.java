@@ -954,7 +954,7 @@ public final class Duration
         if (multiplicand == 1) {
             return this;
         }
-        return create(toSeconds().multiply(BigDecimal.valueOf(multiplicand)));
+        return create(toBigDecimalSeconds().multiply(BigDecimal.valueOf(multiplicand)));
      }
 
     /**
@@ -973,8 +973,25 @@ public final class Duration
         if (divisor == 1) {
             return this;
         }
-        return create(toSeconds().divide(BigDecimal.valueOf(divisor), RoundingMode.DOWN));
+        return create(toBigDecimalSeconds().divide(BigDecimal.valueOf(divisor), RoundingMode.DOWN));
      }
+
+    /**
+     * Returns the number of whole times the specified duration occurs within this duration.
+     *
+     * @param divisor  the value to divide the duration by, positive or negative, not null
+     * @return number of whole times, rounded toward zero, may be negative
+     * @throws ArithmeticException if the divisor is zero, or if numeric overflow occurs
+     * @since 9
+     */
+    public long dividedBy(Duration divisor) {
+        Objects.requireNonNull(divisor, "divisor");
+        if (divisor.isZero()) {
+            throw new ArithmeticException("Cannot divide by zero");
+        }
+        return toBigDecimalSeconds().divideToIntegralValue(divisor.toBigDecimalSeconds())
+                .longValueExact();
+    }
 
     /**
      * Converts this duration to the total length in seconds and
@@ -982,7 +999,7 @@ public final class Duration
      *
      * @return the total length of the duration in seconds, with a scale of 9, not null
      */
-    private BigDecimal toSeconds() {
+    private BigDecimal toBigDecimalSeconds() {
         return BigDecimal.valueOf(seconds).add(BigDecimal.valueOf(nanos, 9));
     }
 
@@ -1180,6 +1197,99 @@ public final class Duration
         long totalNanos = Math.multiplyExact(seconds, NANOS_PER_SECOND);
         totalNanos = Math.addExact(totalNanos, nanos);
         return totalNanos;
+    }
+
+    /**
+     * Gets the number of whole seconds in this duration.
+     *
+     * @since 9
+     */
+    public long toSeconds() {
+        return seconds;
+    }
+
+    /**
+     * Extracts the number of days in the duration.
+     *
+     * @since 9
+     */
+    public long toDaysPart() {
+        return seconds / SECONDS_PER_DAY;
+    }
+
+    /**
+     * Extracts the number of hours part in the duration.
+     *
+     * @since 9
+     */
+    public int toHoursPart() {
+        return (int) (toHours() % 24);
+    }
+
+    /**
+     * Extracts the number of minutes part in the duration.
+     *
+     * @since 9
+     */
+    public int toMinutesPart() {
+        return (int) (toMinutes() % 60);
+    }
+
+    /**
+     * Extracts the number of seconds part in the duration.
+     *
+     * @since 9
+     */
+    public int toSecondsPart() {
+        return (int) (seconds % SECONDS_PER_MINUTE);
+    }
+
+    /**
+     * Extracts the number of milliseconds part of the duration.
+     *
+     * @since 9
+     */
+    public int toMillisPart() {
+        return nanos / 1000_000;
+    }
+
+    /**
+     * Gets the nanoseconds part within seconds of the duration.
+     *
+     * @since 9
+     */
+    public int toNanosPart() {
+        return nanos;
+    }
+
+    /**
+     * Returns a copy of this {@code Duration} truncated to the specified unit.
+     *
+     * @param unit  the unit to truncate to, not null
+     * @return a {@code Duration} based on this duration with the time truncated, not null
+     * @throws UnsupportedTemporalTypeException if the unit is longer than a day or does not divide
+     *         into a standard day without remainder
+     * @throws ArithmeticException if numeric overflow occurs
+     * @since 9
+     */
+    public Duration truncatedTo(TemporalUnit unit) {
+        Objects.requireNonNull(unit, "unit");
+        if (unit == ChronoUnit.SECONDS && (seconds >= 0 || nanos == 0)) {
+            return create(seconds, 0);
+        } else if (unit == ChronoUnit.NANOS) {
+            return this;
+        }
+        Duration unitDur = unit.getDuration();
+        if (unitDur.getSeconds() > SECONDS_PER_DAY) {
+            throw new UnsupportedTemporalTypeException("Unit is too large to be used for truncation");
+        }
+        long dur = unitDur.toNanos();
+        if ((LocalTime.NANOS_PER_DAY % dur) != 0) {
+            throw new UnsupportedTemporalTypeException("Unit must divide into a standard day without remainder");
+        }
+        long nod = (seconds % SECONDS_PER_DAY) * NANOS_PER_SECOND + nanos;
+        long result = (nod / dur) * dur;
+        return plusNanos(result - nod);
     }
 
     //-----------------------------------------------------------------------

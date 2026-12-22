@@ -76,7 +76,7 @@ std::string FindAddr2line() {
       return std::string(env_value) + kAddr2linePrebuiltPath;
     }
   }
-  return std::string("/usr/bin/addr2line");
+  return std::string("addr2line");
 }
 
 ALWAYS_INLINE

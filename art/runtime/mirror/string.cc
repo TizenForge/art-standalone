@@ -182,6 +182,69 @@ ObjPtr<String> String::AllocFromUtf16(Thread* self,
   return string;
 }
 
+// Writes at most `count` chars to `out` and returns their number. Each maximal subpart of an ill-formed
+// sequence gives one U+FFFD, as in the W3C decoder of Android 12.
+static int32_t DecodeUtf8(const uint8_t* in, int32_t count, uint16_t* out) {
+  constexpr uint16_t kReplacement = 0xfffd;
+  const uint8_t* const end = in + count;
+  uint16_t* const begin = out;
+  while (in != end) {
+    uint32_t b0 = *in++;
+    if (b0 < 0x80) {
+      *out++ = b0;
+      continue;
+    }
+    if (b0 < 0xc2 || b0 > 0xf4) {
+      *out++ = kReplacement;
+      continue;
+    }
+    int32_t extra = b0 < 0xe0 ? 1 : b0 < 0xf0 ? 2 : 3;
+    // These limits of the second byte exclude overlong forms, surrogates and values above U+10FFFF.
+    uint32_t lower = b0 == 0xe0 ? 0xa0 : b0 == 0xf0 ? 0x90 : 0x80;
+    uint32_t upper = b0 == 0xed ? 0x9f : b0 == 0xf4 ? 0x8f : 0xbf;
+    uint32_t val = b0 & (0x3f >> extra);
+    for (; extra != 0 && in != end && *in >= lower && *in <= upper; --extra) {
+      val = (val << 6) | (*in++ & 0x3f);
+      lower = 0x80;
+      upper = 0xbf;
+    }
+    if (extra != 0) {
+      *out++ = kReplacement;
+    } else if (val < 0x10000) {
+      *out++ = val;
+    } else {
+      *out++ = 0xd7c0 + (val >> 10);
+      *out++ = 0xdc00 | (val & 0x3ff);
+    }
+  }
+  return out - begin;
+}
+
+ObjPtr<String> String::AllocFromUtf8ByteArray(Thread* self,
+                                              Handle<ByteArray> array,
+                                              int32_t offset,
+                                              int32_t byte_count) {
+  const uint8_t* src = reinterpret_cast<const uint8_t*>(array->GetData()) + offset;
+  if (AllASCII<uint8_t>(src, byte_count)) {
+    gc::AllocatorType allocator_type = Runtime::Current()->GetHeap()->GetCurrentAllocator();
+    return AllocFromByteArray<true>(self, byte_count, array, offset, /*high_byte=*/ 0,
+                                    allocator_type);
+  }
+  constexpr int32_t kStackChars = 256;
+  uint16_t stack_chars[kStackChars];
+  std::unique_ptr<uint16_t[]> heap_chars;
+  uint16_t* chars = stack_chars;
+  if (byte_count > kStackChars) {
+    heap_chars.reset(new (std::nothrow) uint16_t[byte_count]);
+    chars = heap_chars.get();
+    if (chars == nullptr) {
+      self->ThrowOutOfMemoryError("No native memory to decode a string");
+      return nullptr;
+    }
+  }
+  return AllocFromUtf16(self, DecodeUtf8(src, byte_count, chars), chars);
+}
+
 ObjPtr<String> String::AllocFromModifiedUtf8(Thread* self, const char* utf) {
   DCHECK(utf != nullptr);
   size_t byte_count = strlen(utf);

@@ -2081,7 +2081,6 @@ void CodeGeneratorARMVIXL::ComputeSpillMask() {
 void CodeGeneratorARMVIXL::GenerateFrameEntry() {
   bool skip_overflow_check =
       IsLeafMethod() && !FrameNeedsStackCheck(GetFrameSize(), InstructionSet::kArm);
-  DCHECK(GetCompilerOptions().GetImplicitStackOverflowChecks());
   __ Bind(&frame_entry_label_);
 
   if (GetCompilerOptions().CountHotnessInCompiledCode()) {
@@ -2116,13 +2115,24 @@ void CodeGeneratorARMVIXL::GenerateFrameEntry() {
     } else {
       temp = temps.Acquire();
     }
-    __ Sub(temp, sp, Operand::From(GetStackOverflowReservedBytes(InstructionSet::kArm)));
-    // The load must immediately precede RecordPcInfo.
-    ExactAssemblyScope aas(GetVIXLAssembler(),
-                           vixl32::kMaxInstructionSizeInBytes,
-                           CodeBufferCheckScope::kMaximumSize);
-    __ ldr(temp, MemOperand(temp));
-    RecordPcInfo(nullptr, 0);
+    if (GetCompilerOptions().GetImplicitStackOverflowChecks()) {
+      __ Sub(temp, sp, Operand::From(GetStackOverflowReservedBytes(InstructionSet::kArm)));
+      // The load must immediately precede RecordPcInfo.
+      ExactAssemblyScope aas(GetVIXLAssembler(),
+                             vixl32::kMaxInstructionSizeInBytes,
+                             CodeBufferCheckScope::kMaximumSize);
+      __ ldr(temp, MemOperand(temp));
+      RecordPcInfo(nullptr, 0);
+    } else {
+      vixl32::Label enough_stack;
+      __ Ldr(temp, MemOperand(tr, Thread::StackEndOffset<kArmPointerSize>().Int32Value()));
+      __ Cmp(sp, temp);
+      __ B(hs, &enough_stack, /* is_far_target= */ false);
+      // The frame does not exist yet, so the entrypoint throws from the caller.
+      __ Ldr(temp, MemOperand(tr, GetThreadOffset<kArmPointerSize>(kQuickThrowStackOverflow).Int32Value()));
+      __ Bx(temp);
+      __ Bind(&enough_stack);
+    }
   }
 
   __ Push(RegisterList(core_spill_mask_));

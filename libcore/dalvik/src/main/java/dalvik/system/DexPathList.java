@@ -27,7 +27,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import libcore.io.ClassPathURLStreamHandler;
 import libcore.io.IoUtils;
 import libcore.io.Libcore;
@@ -47,7 +49,7 @@ import static android.system.OsConstants.S_ISDIR;
  * <p>This class also contains methods to use these lists to look up
  * classes and resources.</p>
  */
-/*package*/ final class DexPathList {
+public final class DexPathList {
     private static final String DEX_SUFFIX = ".dex";
     private static final String zipSeparator = "!/";
 
@@ -62,7 +64,7 @@ import static android.system.OsConstants.S_ISDIR;
     private Element[] dexElements;
 
     /** List of native library path elements. */
-    private final NativeLibraryElement[] nativeLibraryPathElements;
+    /* package visible for testing */ NativeLibraryElement[] nativeLibraryPathElements;
 
     /** List of application native library directories. */
     private final List<File> nativeLibraryDirectories;
@@ -82,8 +84,11 @@ import static android.system.OsConstants.S_ISDIR;
      * classes should be defined
      *
      * @param dexFiles the bytebuffers containing the dex files that we should load classes from.
+     *
+     * @param librarySearchPath list of native library directory path elements, or {@code null}
      */
-    public DexPathList(ClassLoader definingContext, ByteBuffer[] dexFiles) {
+    public DexPathList(ClassLoader definingContext, ByteBuffer[] dexFiles,
+            String librarySearchPath) {
         if (definingContext == null) {
             throw new NullPointerException("definingContext == null");
         }
@@ -95,14 +100,15 @@ import static android.system.OsConstants.S_ISDIR;
         }
 
         this.definingContext = definingContext;
-        // TODO It might be useful to let in-memory dex-paths have native libraries.
-        this.nativeLibraryDirectories = Collections.emptyList();
+        this.nativeLibraryDirectories = splitPaths(librarySearchPath, false);
         this.systemNativeLibraryDirectories =
                 splitPaths(System.getProperty("java.library.path"), true);
-        this.nativeLibraryPathElements = makePathElements(this.systemNativeLibraryDirectories);
+        List<File> allNativeLibraryDirectories = new ArrayList<>(nativeLibraryDirectories);
+        allNativeLibraryDirectories.addAll(systemNativeLibraryDirectories);
+        this.nativeLibraryPathElements = makePathElements(allNativeLibraryDirectories);
 
         ArrayList<IOException> suppressedExceptions = new ArrayList<IOException>();
-        this.dexElements = makeInMemoryDexElements(dexFiles, suppressedExceptions);
+        this.dexElements = makeInMemoryDexElements(dexFiles, suppressedExceptions, definingContext);
         if (suppressedExceptions.size() > 0) {
             this.dexElementsSuppressedExceptions =
                     suppressedExceptions.toArray(new IOException[suppressedExceptions.size()]);
@@ -282,13 +288,16 @@ import static android.system.OsConstants.S_ISDIR;
         return result;
     }
 
-    private static Element[] makeInMemoryDexElements(ByteBuffer[] dexFiles,
+    // This method is not used anymore. Kept around only because there are many legacy users of it.
+    @SuppressWarnings("unused")
+    public static Element[] makeInMemoryDexElements(ByteBuffer[] dexFiles,
             List<IOException> suppressedExceptions) {
         Element[] elements = new Element[dexFiles.length];
         int elementPos = 0;
         for (ByteBuffer buf : dexFiles) {
             try {
-                DexFile dex = new DexFile(buf);
+                DexFile dex = new DexFile(new ByteBuffer[] { buf }, /* classLoader */ null,
+                        /* dexElements */ null);
                 elements[elementPos++] = new Element(dex);
             } catch (IOException suppressed) {
                 System.logE("Unable to load dex file: " + buf, suppressed);
@@ -299,6 +308,21 @@ import static android.system.OsConstants.S_ISDIR;
             elements = Arrays.copyOf(elements, elementPos);
         }
         return elements;
+    }
+
+    private static Element[] makeInMemoryDexElements(ByteBuffer[] dexFiles,
+            List<IOException> suppressedExceptions, ClassLoader loader) {
+        // The native method aborts the process when there are no buffers.
+        if (dexFiles.length == 0) {
+            return new Element[0];
+        }
+        try {
+            return new Element[] { new Element(new DexFile(dexFiles, loader, null)) };
+        } catch (IOException suppressed) {
+            System.logE("Unable to load dex files", suppressed);
+            suppressedExceptions.add(suppressed);
+            return new Element[0];
+        }
     }
 
     /**
@@ -553,6 +577,33 @@ import static android.system.OsConstants.S_ISDIR;
     }
 
     /**
+     * Adds a collection of library paths from which to load native libraries. Paths can be absolute
+     * native library directories (i.e. /data/app/foo/lib/arm64) or apk references (i.e.
+     * /data/app/foo/base.apk!/lib/arm64).
+     *
+     * Note: This method will attempt to dedupe elements.
+     * Note: This method replaces the value of {@link #nativeLibraryPathElements}
+     */
+    public void addNativePath(Collection<String> libPaths) {
+        if (libPaths.isEmpty()) {
+            return;
+        }
+        List<File> libFiles = new ArrayList<>(libPaths.size());
+        for (String path : libPaths) {
+            libFiles.add(new File(path));
+        }
+        ArrayList<NativeLibraryElement> newPaths =
+                new ArrayList<>(nativeLibraryPathElements.length + libPaths.size());
+        newPaths.addAll(Arrays.asList(nativeLibraryPathElements));
+        for (NativeLibraryElement element : makePathElements(libFiles)) {
+            if (!newPaths.contains(element)) {
+                newPaths.add(element);
+            }
+        }
+        nativeLibraryPathElements = newPaths.toArray(new NativeLibraryElement[newPaths.size()]);
+    }
+
+    /**
      * Element of the dex/resource path. Note: should be called DexElement, but apps reflect on
      * this.
      */
@@ -562,6 +613,8 @@ import static android.system.OsConstants.S_ISDIR;
          * (only when dexFile is null).
          */
         private final File path;
+        /** Whether {@code path.isDirectory()}, or {@code null} if {@code path == null}. */
+        private final Boolean pathIsDirectory;
 
         private final DexFile dexFile;
 
@@ -573,18 +626,21 @@ import static android.system.OsConstants.S_ISDIR;
          * should be null), or a jar (in which case dexZipPath should denote the zip file).
          */
         public Element(DexFile dexFile, File dexZipPath) {
+            if (dexFile == null && dexZipPath == null) {
+                throw new NullPointerException("Either dexFile or path must be non-null");
+            }
             this.dexFile = dexFile;
             this.path = dexZipPath;
+            // Do any I/O in the constructor so we don't have to do it elsewhere, eg. toString().
+            this.pathIsDirectory = (path == null) ? null : path.isDirectory();
         }
 
         public Element(DexFile dexFile) {
-            this.dexFile = dexFile;
-            this.path = null;
+            this(dexFile, null);
         }
 
         public Element(File path) {
-          this.path = path;
-          this.dexFile = null;
+            this(null, path);
         }
 
         /**
@@ -597,6 +653,7 @@ import static android.system.OsConstants.S_ISDIR;
          */
         @Deprecated
         public Element(File dir, boolean isDirectory, File zip, DexFile dexFile) {
+            this(dir != null ? null : dexFile, dir != null ? dir : zip);
             System.err.println("Warning: Using deprecated Element constructor. Do not use internal"
                     + " APIs, this constructor will be removed in the future.");
             if (dir != null && (zip != null || dexFile != null)) {
@@ -606,13 +663,6 @@ import static android.system.OsConstants.S_ISDIR;
             if (isDirectory && (zip != null || dexFile != null)) {
                 throw new IllegalArgumentException("Unsupported argument combination.");
             }
-            if (dir != null) {
-                this.path = dir;
-                this.dexFile = null;
-            } else {
-                this.path = zip;
-                this.dexFile = dexFile;
-            }
         }
 
         /*
@@ -620,7 +670,7 @@ import static android.system.OsConstants.S_ISDIR;
          */
         private String getDexPath() {
             if (path != null) {
-                return path.isDirectory() ? null : path.getAbsolutePath();
+                return pathIsDirectory ? null : path.getAbsolutePath();
             } else if (dexFile != null) {
                 // DexFile.getName() returns the path of the dex file.
                 return dexFile.getName();
@@ -631,7 +681,7 @@ import static android.system.OsConstants.S_ISDIR;
         @Override
         public String toString() {
             if (dexFile == null) {
-              return (path.isDirectory() ? "directory \"" : "zip file \"") + path + "\"";
+              return (pathIsDirectory ? "directory \"" : "zip file \"") + path + "\"";
             } else {
               if (path == null) {
                 return "dex file \"" + dexFile + "\"";
@@ -646,7 +696,7 @@ import static android.system.OsConstants.S_ISDIR;
                 return;
             }
 
-            if (path == null || path.isDirectory()) {
+            if (path == null || pathIsDirectory) {
                 initialized = true;
                 return;
             }
@@ -797,6 +847,20 @@ import static android.system.OsConstants.S_ISDIR;
             }
 
             return null;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof NativeLibraryElement)) return false;
+            NativeLibraryElement that = (NativeLibraryElement) o;
+            return Objects.equals(path, that.path) &&
+                    Objects.equals(zipDir, that.zipDir);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(path, zipDir);
         }
     }
 }

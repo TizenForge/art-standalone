@@ -113,6 +113,7 @@ public final class OsConstants {
     /** @hide */ public static final int AF_PACKET = placeholder();
     public static final int AF_UNIX = placeholder();
     public static final int AF_UNSPEC = placeholder();
+    public static final int AF_VSOCK = placeholder();
     public static final int AI_ADDRCONFIG = placeholder();
     public static final int AI_ALL = placeholder();
     public static final int AI_CANONNAME = placeholder();
@@ -335,6 +336,7 @@ public final class OsConstants {
     public static final int IP_TOS = placeholder();
     public static final int IP_TTL = placeholder();
     /** @hide */ public static final int _LINUX_CAPABILITY_VERSION_3 = placeholder();
+    public static final int MAP_ANONYMOUS = placeholder();
     public static final int MAP_FIXED = placeholder();
     /** @hide */ public static final int MAP_POPULATE = placeholder();
     public static final int MAP_PRIVATE = placeholder();
@@ -345,6 +347,7 @@ public final class OsConstants {
     public static final int MCAST_LEAVE_SOURCE_GROUP = placeholder();
     public static final int MCAST_BLOCK_SOURCE = placeholder();
     public static final int MCAST_UNBLOCK_SOURCE = placeholder();
+    public static final int MFD_CLOEXEC = placeholder();
     public static final int MCL_CURRENT = placeholder();
     public static final int MCL_FUTURE = placeholder();
     public static final int MSG_CTRUNC = placeholder();
@@ -357,6 +360,7 @@ public final class OsConstants {
     public static final int MS_ASYNC = placeholder();
     public static final int MS_INVALIDATE = placeholder();
     public static final int MS_SYNC = placeholder();
+    public static final int NETLINK_INET_DIAG = placeholder();
     /** @hide */ public static final int NETLINK_NETFILTER = placeholder();
     /** @hide */ public static final int NETLINK_ROUTE = placeholder();
     public static final int NI_DGRAM = placeholder();
@@ -368,6 +372,7 @@ public final class OsConstants {
     public static final int O_APPEND = placeholder();
     public static final int O_CLOEXEC = placeholder();
     public static final int O_CREAT = placeholder();
+    public static final int O_DIRECT = placeholder();
     public static final int O_EXCL = placeholder();
     public static final int O_NOCTTY = placeholder();
     public static final int O_NOFOLLOW = placeholder();
@@ -460,11 +465,14 @@ public final class OsConstants {
     public static final int SIOCGIFBRDADDR = placeholder();
     public static final int SIOCGIFDSTADDR = placeholder();
     public static final int SIOCGIFNETMASK = placeholder();
+    public static final int SOCK_CLOEXEC = placeholder();
     public static final int SOCK_DGRAM = placeholder();
+    public static final int SOCK_NONBLOCK = placeholder();
     public static final int SOCK_RAW = placeholder();
     public static final int SOCK_SEQPACKET = placeholder();
     public static final int SOCK_STREAM = placeholder();
     public static final int SOL_SOCKET = placeholder();
+    public static final int SOL_UDP = placeholder();
     public static final int SO_BINDTODEVICE = placeholder();
     public static final int SO_BROADCAST = placeholder();
     public static final int SO_DEBUG = placeholder();
@@ -485,6 +493,9 @@ public final class OsConstants {
     public static final int SO_SNDLOWAT = placeholder();
     public static final int SO_SNDTIMEO = placeholder();
     public static final int SO_TYPE = placeholder();
+    public static final int SPLICE_F_MORE = placeholder();
+    public static final int SPLICE_F_MOVE = placeholder();
+    public static final int SPLICE_F_NONBLOCK = placeholder();
     public static final int STDERR_FILENO = placeholder();
     public static final int STDIN_FILENO = placeholder();
     public static final int STDOUT_FILENO = placeholder();
@@ -526,6 +537,12 @@ public final class OsConstants {
     /** @hide */ public static final int UDP_ENCAP = placeholder();
     /** @hide */ public static final int UDP_ENCAP_ESPINUDP_NON_IKE = placeholder();
     /** @hide */ public static final int UDP_ENCAP_ESPINUDP = placeholder();
+    public static final int UDP_GRO = placeholder();
+    public static final int UDP_SEGMENT = placeholder();
+    public static final int VMADDR_CID_ANY = placeholder();
+    public static final int VMADDR_CID_HOST = placeholder();
+    public static final int VMADDR_CID_LOCAL = placeholder();
+    public static final int VMADDR_PORT_ANY = placeholder();
     /** @hide */ public static final int UNIX_PATH_MAX = placeholder();
     public static final int WCONTINUED = placeholder();
     public static final int WEXITED = placeholder();

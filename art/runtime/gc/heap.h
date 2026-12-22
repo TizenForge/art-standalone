@@ -128,11 +128,12 @@ static constexpr bool kUseThreadLocalAllocationStack = true;
 class Heap {
  public:
   static constexpr size_t kDefaultStartingSize = kPageSize;
-  static constexpr size_t kDefaultInitialSize = 2 * MB;
+  static constexpr size_t kDefaultInitialSize = 8 * MB;
   static constexpr size_t kDefaultMaximumSize = 256 * MB;
   static constexpr size_t kDefaultNonMovingSpaceCapacity = 64 * MB;
-  static constexpr size_t kDefaultMaxFree = 2 * MB;
-  static constexpr size_t kDefaultMinFree = kDefaultMaxFree / 4;
+  // These are the values of Android for devices with 2 GB of memory.
+  static constexpr size_t kDefaultMaxFree = 8 * MB;
+  static constexpr size_t kDefaultMinFree = 512 * KB;
   static constexpr size_t kDefaultLongPauseLogThreshold = MsToNs(5);
   static constexpr size_t kDefaultLongGCLogThreshold = MsToNs(100);
   static constexpr size_t kDefaultTLABSize = 32 * KB;
@@ -169,6 +170,11 @@ class Heap {
   // following. kCheckImmediatelyThreshold * kNotifyNativeInterval should be small enough to
   // make it safe to allocate that many bytes between checks.
   static constexpr size_t kCheckImmediatelyThreshold = 300000;
+
+  // glibc walks all free chunks in mallinfo(). Between two calls for GC checks, the heap waits
+  // this many times the duration of the last call, up to the maximum (nanoseconds).
+  static constexpr uint64_t kMallinfoIntervalFactor = 20;
+  static constexpr uint64_t kMaxMallinfoInterval = MsToNs(100);
 
   // How often we allow heap trimming to happen (nanoseconds).
   static constexpr uint64_t kHeapTrimWait = MsToNs(5000);
@@ -1186,6 +1192,9 @@ class Heap {
   // of a garbage collection.
   size_t GetNativeBytes();
 
+  // As GetNativeBytes(), but the malloc part can be up to kMaxMallinfoInterval old.
+  size_t GetRecentNativeBytes();
+
   // All-known continuous spaces, where objects lie within fixed bounds.
   std::vector<space::ContinuousSpace*> continuous_spaces_ GUARDED_BY(Locks::mutator_lock_);
 
@@ -1344,6 +1353,10 @@ class Heap {
   // RegisterNativeFree. Used to  help determine when to trigger GC for native allocations. Should
   // not include bytes allocated through the system malloc, since those are implicitly included.
   Atomic<size_t> native_bytes_registered_;
+
+  // Result of the last mallinfo() call, and the earliest time of the next call for a GC check.
+  Atomic<size_t> last_malloc_bytes_;
+  Atomic<uint64_t> next_mallinfo_ns_;
 
   // Approximately the smallest value of GetNativeBytes() we've seen since the last GC.
   Atomic<size_t> old_native_bytes_allocated_;

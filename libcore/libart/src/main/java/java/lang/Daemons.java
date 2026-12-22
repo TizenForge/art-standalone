@@ -70,7 +70,6 @@ public final class Daemons {
     private static abstract class Daemon implements Runnable {
         private Thread thread;
         private String name;
-        private boolean postZygoteFork;
 
         protected Daemon(String name) {
             this.name = name;
@@ -81,7 +80,6 @@ public final class Daemons {
         }
 
         public synchronized void startPostZygoteFork() {
-            postZygoteFork = true;
             startInternal();
         }
 
@@ -95,17 +93,23 @@ public final class Daemons {
         }
 
         public void run() {
-            if (postZygoteFork) {
-                // We don't set the priority before the Thread.start() call above because
-                // Thread.start() will call SetNativePriority and overwrite the desired native
-                // priority. We (may) use a native priority that doesn't have a corresponding
-                // java.lang.Thread-level priority (native priorities are more coarse-grained.)
+            // We don't set the priority before the Thread.start() call above because
+            // Thread.start() will call SetNativePriority and overwrite the desired native
+            // priority. We (may) use a native priority that doesn't have a corresponding
+            // java.lang.Thread-level priority (native priorities are more coarse-grained.)
+            // There is no zygote here, so start() needs the priority too.
+            if (!freesNativeMemory()) {
                 VMRuntime.getRuntime().setSystemDaemonThreadPriority();
             }
             runInternal();
         }
 
         public abstract void runInternal();
+
+        // App threads have nice 0 here, so a lower priority lets them allocate faster than it frees.
+        protected boolean freesNativeMemory() {
+            return false;
+        }
 
         /**
          * Returns true while the current thread should continue to run; false
@@ -169,6 +173,10 @@ public final class Daemons {
 
         ReferenceQueueDaemon() {
             super("ReferenceQueueDaemon");
+        }
+
+        @Override protected boolean freesNativeMemory() {
+            return true;
         }
 
         @Override public void runInternal() {

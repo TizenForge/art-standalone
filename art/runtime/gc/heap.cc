@@ -246,6 +246,8 @@ Heap::Heap(size_t initial_size,
       total_objects_freed_ever_(0),
       num_bytes_allocated_(0),
       native_bytes_registered_(0),
+      last_malloc_bytes_(0),
+      next_mallinfo_ns_(0),
       old_native_bytes_allocated_(0),
       native_objects_notified_(0),
       num_bytes_freed_revoke_(0),
@@ -2652,6 +2654,7 @@ void Heap::TraceHeapSize(size_t heap_size) {
 }
 
 size_t Heap::GetNativeBytes() {
+  uint64_t start_ns = NanoTime();
   size_t malloc_bytes;
 #if defined(__BIONIC__) || defined(__GLIBC__)
   size_t mmapped_bytes;
@@ -2667,6 +2670,10 @@ size_t Heap::GetNativeBytes() {
     malloc_bytes = mi.uordblks;
     mmapped_bytes = mi.hblkhd;
   }
+#if defined(__GLIBC__)
+  // glibc does not include the mmapped bytes in uordblks.
+  malloc_bytes += mmapped_bytes;
+#endif
   // From the spec, we clearly have mmapped_bytes <= malloc_bytes. Reality is sometimes
   // dramatically different. (b/119580449) If so, fudge it.
   if (mmapped_bytes > malloc_bytes) {
@@ -2677,11 +2684,28 @@ size_t Heap::GetNativeBytes() {
   // disable GC triggering based on malloc().
   malloc_bytes = 1000;
 #endif
+  uint64_t end_ns = NanoTime();
+  last_malloc_bytes_.store(malloc_bytes, std::memory_order_relaxed);
+  next_mallinfo_ns_.store(
+      end_ns + std::min((end_ns - start_ns) * kMallinfoIntervalFactor, kMaxMallinfoInterval),
+      std::memory_order_relaxed);
   return malloc_bytes + native_bytes_registered_.load(std::memory_order_relaxed);
   // An alternative would be to get RSS from /proc/self/statm. Empirically, that's no
   // more expensive, and it would allow us to count memory allocated by means other than malloc.
   // However it would change as pages are unmapped and remapped due to memory pressure, among
   // other things. It seems risky to trigger GCs as a result of such changes.
+}
+
+size_t Heap::GetRecentNativeBytes() {
+  uint64_t now = NanoTime();
+  uint64_t next = next_mallinfo_ns_.load(std::memory_order_relaxed);
+  // Only the thread that moves the limit calls mallinfo(), which locks each malloc arena in turn.
+  if (now >= next && next_mallinfo_ns_.compare_exchange_strong(
+          next, now + kMaxMallinfoInterval, std::memory_order_relaxed)) {
+    return GetNativeBytes();
+  }
+  return last_malloc_bytes_.load(std::memory_order_relaxed)
+      + native_bytes_registered_.load(std::memory_order_relaxed);
 }
 
 collector::GcType Heap::CollectGarbageInternal(collector::GcType gc_type,
@@ -4044,7 +4068,7 @@ inline float Heap::NativeMemoryOverTarget(size_t current_native_bytes, bool is_g
 
 inline void Heap::CheckGCForNative(Thread* self) {
   bool is_gc_concurrent = IsGcConcurrent();
-  size_t current_native_bytes = GetNativeBytes();
+  size_t current_native_bytes = GetRecentNativeBytes();
   float gc_urgency = NativeMemoryOverTarget(current_native_bytes, is_gc_concurrent);
   if (UNLIKELY(gc_urgency >= 1.0)) {
     if (is_gc_concurrent) {

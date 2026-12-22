@@ -4,6 +4,8 @@ import org.bouncycastle.crypto.BlockCipher;
 import org.bouncycastle.crypto.CipherParameters;
 import org.bouncycastle.crypto.DataLengthException;
 import org.bouncycastle.crypto.DefaultMultiBlockCipher;
+import org.bouncycastle.crypto.engines.AESEngine;
+import org.bouncycastle.crypto.params.KeyParameter;
 import org.bouncycastle.crypto.params.ParametersWithIV;
 import org.bouncycastle.util.Arrays;
 
@@ -21,6 +23,7 @@ public class CBCBlockCipher
     private int             blockSize;
     private BlockCipher     cipher = null;
     private boolean         encrypting;
+    private byte[]          aesKey;
 
     /**
      * Return a new CBC mode cipher based on the passed in base cipher
@@ -103,6 +106,7 @@ public class CBCBlockCipher
         if (params != null)
         {
             cipher.init(encrypting, params);
+            aesKey = cipher instanceof AESEngine ? ((KeyParameter)params).getKey() : null;
         }
         else if (oldEncrypting != encrypting)
         {
@@ -151,6 +155,25 @@ public class CBCBlockCipher
         throws DataLengthException, IllegalStateException
     {
         return (encrypting) ? encryptBlock(in, inOff, out, outOff) : decryptBlock(in, inOff, out, outOff);
+    }
+
+    public int processBlocks(byte[] in, int inOff, int blockCount, byte[] out, int outOff)
+        throws DataLengthException, IllegalStateException
+    {
+        if (aesKey != null && blockCount >= NativeAesCbc.MIN_BLOCKS && NativeAesCbc.AVAILABLE)
+        {
+            int length = blockCount * blockSize;
+            // The Java loop reports a short buffer, and defines the result of a shifted overlap.
+            if (blockCount <= in.length / blockSize
+                && inOff >= 0 && inOff <= in.length - length
+                && outOff >= 0 && outOff <= out.length - length
+                && (in != out || inOff == outOff || Math.abs((long)inOff - outOff) >= length)
+                && NativeAesCbc.process(encrypting, aesKey, cbcV, in, inOff, out, outOff, length))
+            {
+                return length;
+            }
+        }
+        return super.processBlocks(in, inOff, blockCount, out, outOff);
     }
 
     /**

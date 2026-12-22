@@ -16,6 +16,7 @@
 
 package libcore.icu;
 
+import com.android.icu.text.TimeZoneNamesNative;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -26,6 +27,7 @@ import libcore.util.BasicLruCache;
 
 /**
  * Provides access to ICU's time zone name data.
+ * @hide
  */
 public final class TimeZoneNames {
     private static final String[] availableTimeZoneIds = TimeZone.getAvailableIDs();
@@ -33,16 +35,16 @@ public final class TimeZoneNames {
     /*
      * Offsets into the arrays returned by DateFormatSymbols.getZoneStrings.
      */
-    public static final int OLSON_NAME = 0;
-    public static final int LONG_NAME = 1;
-    public static final int SHORT_NAME = 2;
-    public static final int LONG_NAME_DST = 3;
-    public static final int SHORT_NAME_DST = 4;
-    public static final int NAME_COUNT = 5;
+    private static final int OLSON_NAME = 0;
+    private static final int LONG_NAME = 1;
+    private static final int SHORT_NAME = 2;
+    private static final int LONG_NAME_DST = 3;
+    private static final int SHORT_NAME_DST = 4;
+    private static final int NAME_COUNT = 5;
 
     private static final ZoneStringsCache cachedZoneStrings = new ZoneStringsCache();
 
-    public static class ZoneStringsCache extends BasicLruCache<Locale, String[][]> {
+    private static class ZoneStringsCache extends BasicLruCache<Locale, String[][]> {
         public ZoneStringsCache() {
             super(5); // Room for a handful of locales.
         }
@@ -50,14 +52,8 @@ public final class TimeZoneNames {
         @Override protected String[][] create(Locale locale) {
             long start = System.nanoTime();
 
-            // Set up the 2D array used to hold the names. The first column contains the Olson ids.
-            String[][] result = new String[availableTimeZoneIds.length][5];
-            for (int i = 0; i < availableTimeZoneIds.length; ++i) {
-                result[i][0] = availableTimeZoneIds[i];
-            }
-
             long nativeStart = System.nanoTime();
-            fillZoneStrings(locale.toLanguageTag(), result);
+            String[][] result = TimeZoneNamesNative.getFilledZoneStrings(locale, availableTimeZoneIds);
             long nativeEnd = System.nanoTime();
 
             addOffsetStrings(result);
@@ -151,15 +147,15 @@ public final class TimeZoneNames {
     }
 
     /**
-     * Returns an array containing the time zone ids in use in the country corresponding to
-     * the given locale. This is not necessary for Java API, but is used by telephony as a
-     * fallback. We retrieve these strings from the bundled ICU data.
+     * A utility method to get display names in various {@param namesTypes} from
+     * ICU4J's {@param timeZoneNames}.
      */
-    public static String[] forLocale(Locale locale) {
-        return android.icu.util.TimeZone.getAvailableIDs(locale.getCountry());
+    public static void getDisplayNames(android.icu.text.TimeZoneNames timeZoneNames, String tzId,
+            android.icu.text.TimeZoneNames.NameType[] nameTypes, long date, String[] names,
+            int namesOffset) {
+        for (int i = 0; i < nameTypes.length; i++) {
+            android.icu.text.TimeZoneNames.NameType nameType = nameTypes[i];
+            names[namesOffset + i] = timeZoneNames.getDisplayName(tzId, nameType, date);
+        }
     }
-
-    public static native String getExemplarLocation(String locale, String tz);
-
-    private static native void fillZoneStrings(String locale, String[][] result);
 }

@@ -1299,6 +1299,7 @@ void ThreadList::WaitForOtherNonDaemonThreadsToExit() {
   ScopedTrace trace(__PRETTY_FUNCTION__);
   Thread* self = Thread::Current();
   Locks::mutator_lock_->AssertNotHeld(self);
+  const uint64_t deadline = NanoTime() + MsToNs(2000);
   while (true) {
     {
       // No more threads can be born after we start to shutdown.
@@ -1322,8 +1323,19 @@ void ThreadList::WaitForOtherNonDaemonThreadsToExit() {
     if (done) {
       break;
     }
+    // An Android app process never waits for its threads, so a thread that blocks in native code
+    // must not hold the shutdown. After the deadline, the rest are handled as daemons.
+    const uint64_t now = NanoTime();
+    if (unregistering_count_ == 0 && now >= deadline) {
+      for (const auto& thread : list_) {
+        if (thread != self && !thread->IsDaemon()) {
+          LOG(WARNING) << "Shutdown handles a non-daemon thread as a daemon: " << *thread;
+        }
+      }
+      break;
+    }
     // Wait for another thread to exit before re-checking.
-    Locks::thread_exit_cond_->Wait(self);
+    Locks::thread_exit_cond_->TimedWait(self, std::max<int64_t>(1, NsToMs(deadline - std::min(now, deadline))), 0);
   }
 }
 
@@ -1336,9 +1348,8 @@ void ThreadList::SuspendAllDaemonThreadsForShutdown() {
     MutexLock mu(self, *Locks::thread_list_lock_);
     MutexLock mu2(self, *Locks::thread_suspend_count_lock_);
     for (const auto& thread : list_) {
-      // This is only run after all non-daemon threads have exited, so the remainder should all be
-      // daemons.
-      CHECK(thread->IsDaemon()) << *thread;
+      // The non-daemon threads that remain after the deadline of WaitForOtherNonDaemonThreadsToExit
+      // are suspended like the daemons.
       if (thread != self) {
         bool updated = thread->ModifySuspendCount(self, +1, nullptr, SuspendReason::kInternal);
         DCHECK(updated);

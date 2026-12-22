@@ -32,16 +32,20 @@ jint JNI_OnLoad(JavaVM* vm, void*) {
     }
 
     ScopedLocalFrame localFrame(env);
+    JniConstants::init(env);
 
 #define REGISTER(FN) extern void FN(JNIEnv*); FN(env)
     REGISTER(register_android_system_OsConstants);
     //    REGISTER(register_java_lang_StringToReal);
     REGISTER(register_java_lang_invoke_MethodHandle);
-    REGISTER(register_java_util_regex_Matcher);
-    REGISTER(register_java_util_regex_Pattern);
     REGISTER(register_libcore_icu_ICU);
-    REGISTER(register_libcore_icu_NativeConverter);
-    REGISTER(register_libcore_icu_TimeZoneNames);
+    REGISTER(register_com_android_icu_util_charset_NativeConverter);
+    REGISTER(register_com_android_icu_util_CaseMapperNative);
+    REGISTER(register_com_android_icu_util_Icu4cMetadata);
+    REGISTER(register_com_android_icu_text_TimeZoneNamesNative);
+    REGISTER(register_com_android_icu_util_LocaleNative);
+    REGISTER(register_com_android_icu_util_regex_MatcherNative);
+    REGISTER(register_com_android_icu_util_regex_PatternNative);
     REGISTER(register_libcore_io_AsynchronousCloseMonitor);
     REGISTER(register_libcore_io_Linux);
     REGISTER(register_libcore_io_Memory);
@@ -58,9 +62,9 @@ jint JNI_OnLoad(JavaVM* vm, void*) {
 // -- Very important if we restart multiple DalvikVMs in the same process to reset the state.
 void JNI_OnUnload(JavaVM* vm, void*) {
     JNIEnv* env;
+    // DestroyJavaVM unloads the boot libraries after the last thread has gone, so no JNIEnv exists.
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        ALOGE("JavaVM::GetEnv() failed");
-        abort();
+        return;
     }
     ALOGV("libjavacore JNI_OnUnload");
 

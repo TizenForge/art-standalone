@@ -62,11 +62,6 @@ static void FileInputStream_initIDs(JNIEnv *env) {
     fis_fd = (*env)->GetFieldID(env, clazz, "fd", "Ljava/io/FileDescriptor;");
 }
 
-JNIEXPORT void JNICALL
-FileInputStream_open0(JNIEnv *env, jobject this, jstring path) {
-    fileOpen(env, this, path, fis_fd, O_RDONLY);
-}
-
 JNIEXPORT jlong JNICALL
 FileInputStream_skip0(JNIEnv *env, jobject this, jlong toSkip) {
     jlong cur = jlong_zero;
@@ -133,7 +128,6 @@ FileInputStream_available0(JNIEnv *env, jobject this) {
 }
 
 static JNINativeMethod gMethods[] = {
-  NATIVE_METHOD(FileInputStream, open0, "(Ljava/lang/String;)V"),
   NATIVE_METHOD(FileInputStream, skip0, "(J)J"),
   NATIVE_METHOD(FileInputStream, available0, "()I"),
 };

@@ -87,7 +87,21 @@ inline int32_t String::GetHashCode() {
 template<typename MemoryType>
 inline bool String::AllASCII(const MemoryType* chars, const int length) {
   static_assert(std::is_unsigned<MemoryType>::value, "Expecting unsigned MemoryType");
-  for (int i = 0; i < length; ++i) {
+  int i = 0;
+  // The compiler can use vector instructions only for a loop without an exit.
+  constexpr int kBlock = 16;
+  const int block_end = UNLIKELY(length >= 4 * kBlock) ? length - length % kBlock : 0;
+  for (; i < block_end; i += kBlock) {
+    MemoryType bits = 0;
+    for (int j = 0; j < kBlock; ++j) {
+      MemoryType c = chars[i + j];
+      bits |= c | static_cast<MemoryType>(c - 1u);
+    }
+    if ((bits & ~0x7fu) != 0) {
+      return false;
+    }
+  }
+  for (; i < length; ++i) {
     if (!IsASCII(chars[i])) {
       return false;
     }

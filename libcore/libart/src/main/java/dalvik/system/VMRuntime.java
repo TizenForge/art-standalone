@@ -19,6 +19,7 @@ package dalvik.system;
 import java.lang.ref.FinalizerReference;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import dalvik.annotation.optimization.FastNative;
@@ -72,6 +73,10 @@ public final class VMRuntime {
     private static Consumer<String> nonSdkApiUsageConsumer = null;
 
     private int targetSdkVersion = SDK_VERSION_CUR_DEVELOPMENT;
+
+    private int notifyNativeInterval;
+
+    private final AtomicInteger allocationCount = new AtomicInteger(0);
 
     /**
      * Prevents this class from being instantiated.
@@ -358,6 +363,21 @@ public final class VMRuntime {
     public native void registerNativeFree(long bytes);
 
     private static native int getNotifyNativeInterval();
+
+    /**
+     * Reports a native malloc() allocation, so that the runtime can check the malloc heap from
+     * time to time.
+     */
+    public void notifyNativeAllocation() {
+        // The fields are accessed without a lock: a race only repeats the initialization.
+        int interval = notifyNativeInterval;
+        if (interval == 0) {
+            interval = notifyNativeInterval = getNotifyNativeInterval();
+        }
+        if (allocationCount.addAndGet(1) % interval == 0) {
+            notifyNativeAllocationsInternal();
+        }
+    }
 
     public native void notifyNativeAllocationsInternal();
 

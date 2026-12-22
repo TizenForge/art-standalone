@@ -106,3 +106,12 @@ AsynchronousCloseMonitor::~AsynchronousCloseMonitor() {
         mPrev->mNext = mNext;
     }
 }
+
+// Conscrypt finds these functions with dlsym. On Android they are in libandroidio.
+extern "C" __attribute__((visibility("default"))) void* async_close_monitor_create(int fd) {
+    return new AsynchronousCloseMonitor(fd);
+}
+
+extern "C" __attribute__((visibility("default"))) void async_close_monitor_destroy(void* monitor) {
+    delete static_cast<AsynchronousCloseMonitor*>(monitor);
+}

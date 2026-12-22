@@ -24,7 +24,6 @@ LOCAL_SRC_FILES := \
     SocketChannelImpl.c \
     FileChannelImpl.c \
     FileDispatcherImpl.c \
-    FileOutputStream_md.c \
     FileInputStream.c \
     FileSystemPreferences.c \
     EPoll.c \

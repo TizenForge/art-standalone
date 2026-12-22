@@ -16,7 +16,7 @@
 
 #include "instruction_set_features_arm.h"
 
-#if defined(ART_TARGET_ANDROID) && defined(__arm__)
+#if defined(__linux__) && defined(__arm__)
 #include <asm/hwcap.h>
 #include <sys/auxv.h>
 #endif
@@ -191,9 +191,9 @@ ArmFeaturesUniquePtr ArmInstructionSetFeatures::FromHwcap() {
   bool has_atomic_ldrd_strd = false;
   bool has_armv8a = false;
 
-#if defined(ART_TARGET_ANDROID) && defined(__arm__)
-  uint64_t hwcaps = getauxval(AT_HWCAP);
-  LOG(INFO) << "hwcaps=" << hwcaps;
+#if defined(__linux__) && defined(__arm__)
+  unsigned long hwcaps = getauxval(AT_HWCAP);  // NOLINT(runtime/int)
+  unsigned long hwcaps2 = getauxval(AT_HWCAP2);  // NOLINT(runtime/int)
   if ((hwcaps & HWCAP_IDIVT) != 0) {
     // We always expect both ARM and Thumb divide instructions to be available or not
     // available.
@@ -204,9 +204,9 @@ ArmFeaturesUniquePtr ArmInstructionSetFeatures::FromHwcap() {
     has_atomic_ldrd_strd = true;
   }
   // TODO: Fix this once FPMISC makes it upstream.
-  // For now we detect if we run on an ARMv8 CPU by looking for CRC32 and SHA1
-  // (only available on ARMv8 CPUs).
-  if ((hwcaps & HWCAP2_CRC32) != 0 && (hwcaps & HWCAP2_SHA1) != 0) {
+  // For now we detect if we run on an ARMv8 CPU by looking for CRC32 (only available on
+  // ARMv8 CPUs). SHA1 is optional, and CPUs such as Cortex-A72 can be built without it.
+  if ((hwcaps2 & HWCAP2_CRC32) != 0) {
     has_armv8a = true;
   }
 #endif

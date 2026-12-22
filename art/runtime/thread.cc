@@ -2203,7 +2203,11 @@ void Thread::ThreadExitCallback(void* arg) {
 #endif
     self->tls32_.thread_exit_check_count = 1;
   } else {
-    LOG(FATAL) << "Native thread exited without calling DetachCurrentThread: " << *self;
+    // glibc clears a key before its destructor, so an app that reads its own key there (Cobalt) never detaches. Android
+    // ART keeps such a thread attached and does not abort; detach it here, because the thread runs no more code.
+    LOG(WARNING) << "Native thread exited without calling DetachCurrentThread, ART detaches it: " << *self;
+    CHECK_PTHREAD_CALL(pthread_setspecific, (Thread::pthread_key_self_, self), "reattach self");
+    Runtime::Current()->DetachCurrentThread();
   }
 }
 

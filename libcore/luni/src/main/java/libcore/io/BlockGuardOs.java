@@ -17,14 +17,16 @@
 package libcore.io;
 
 import android.system.ErrnoException;
+import android.system.GaiException;
+import android.system.Int64Ref;
 import android.system.OsConstants;
+import android.system.StructAddrinfo;
 import android.system.StructLinger;
+import android.system.StructMsghdr;
 import android.system.StructPollfd;
 import android.system.StructStat;
 import android.system.StructStatVfs;
-import android.util.MutableLong;
-import dalvik.system.BlockGuard;
-import dalvik.system.SocketTagger;
+
 import java.io.FileDescriptor;
 import java.io.InterruptedIOException;
 import java.net.InetAddress;
@@ -32,6 +34,10 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.net.SocketException;
 import java.nio.ByteBuffer;
+
+import dalvik.system.BlockGuard;
+import dalvik.system.SocketTagger;
+
 import static android.system.OsConstants.*;
 
 /**
@@ -51,18 +57,12 @@ public class BlockGuardOs extends ForwardingOs {
         }
     }
 
-    private void untagSocket(FileDescriptor fd) throws ErrnoException {
-        try {
-            SocketTagger.get().untag(fd);
-        } catch (SocketException e) {
-            throw new ErrnoException("socket", EINVAL, e);
-        }
-    }
-
     @Override public FileDescriptor accept(FileDescriptor fd, SocketAddress peerAddress) throws ErrnoException, SocketException {
-        BlockGuard.getThreadPolicy().onNetwork();
-        final FileDescriptor acceptFd = os.accept(fd, peerAddress);
-        if (isInetSocket(acceptFd)) {
+        if (!(isUnixSocket(fd) && isNonBlockingFile(fd))) {
+            BlockGuard.getThreadPolicy().onNetwork();
+        }
+        final FileDescriptor acceptFd = super.accept(fd, peerAddress);
+        if (acceptFd != null && isInetSocket(acceptFd)) {
             tagSocket(acceptFd);
         }
         return acceptFd;
@@ -70,17 +70,20 @@ public class BlockGuardOs extends ForwardingOs {
 
     @Override public boolean access(String path, int mode) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.access(path, mode);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        return super.access(path, mode);
     }
 
     @Override public void chmod(String path, int mode) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.chmod(path, mode);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.chmod(path, mode);
     }
 
     @Override public void chown(String path, int uid, int gid) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.chown(path, uid, gid);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.chown(path, uid, gid);
     }
 
     @Override public void close(FileDescriptor fd) throws ErrnoException {
@@ -95,9 +98,6 @@ public class BlockGuardOs extends ForwardingOs {
                     // connections in methods like onDestroy which will run on the UI thread.
                     BlockGuard.getThreadPolicy().onNetwork();
                 }
-                if (isInetSocket(fd)) {
-                    untagSocket(fd);
-                }
             }
         } catch (ErrnoException ignored) {
             // We're called via Socket.close (which doesn't ask for us to be called), so we
@@ -105,7 +105,23 @@ public class BlockGuardOs extends ForwardingOs {
             // already-closed socket. Also, the passed-in FileDescriptor isn't necessarily
             // a socket at all.
         }
-        os.close(fd);
+        super.close(fd);
+    }
+
+    public static boolean isNonBlockingFile(FileDescriptor fd) throws ErrnoException {
+        int flag = android.system.Os.fcntlInt(fd, F_GETFL, 0);
+        if ((flag & O_NONBLOCK) != 0) {
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean isUnixSocket(FileDescriptor fd) throws ErrnoException {
+        return isUnixDomain(Libcore.os.getsockoptInt(fd, SOL_SOCKET, SO_DOMAIN));
+    }
+
+    private static boolean isUnixDomain(int domain) {
+        return (domain == AF_UNIX);
     }
 
     private static boolean isInetSocket(FileDescriptor fd) throws ErrnoException{
@@ -121,90 +137,123 @@ public class BlockGuardOs extends ForwardingOs {
         return linger.isOn() && linger.l_linger > 0;
     }
 
-    @Override public void connect(FileDescriptor fd, InetAddress address, int port) throws ErrnoException, SocketException {
-        BlockGuard.getThreadPolicy().onNetwork();
-        os.connect(fd, address, port);
+    private static boolean isUdpSocket(FileDescriptor fd) throws ErrnoException {
+        return Libcore.os.getsockoptInt(fd, SOL_SOCKET, SO_PROTOCOL) == IPPROTO_UDP;
+    }
+
+    @Override public void connect(FileDescriptor fd, InetAddress address, int port)
+            throws ErrnoException, SocketException {
+        boolean skipGuard = false;
+        try {
+            skipGuard = isUdpSocket(fd);
+        } catch (ErrnoException ignored) {
+        }
+        if (!skipGuard) BlockGuard.getThreadPolicy().onNetwork();
+        super.connect(fd, address, port);
     }
 
     @Override public void connect(FileDescriptor fd, SocketAddress address) throws ErrnoException,
             SocketException {
-        BlockGuard.getThreadPolicy().onNetwork();
-        os.connect(fd, address);
+        boolean skipGuard = false;
+        try {
+            skipGuard = isUdpSocket(fd);
+        } catch (ErrnoException ignored) {
+        }
+        if (!skipGuard) BlockGuard.getThreadPolicy().onNetwork();
+        super.connect(fd, address);
     }
 
     @Override public void fchmod(FileDescriptor fd, int mode) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.fchmod(fd, mode);
+        super.fchmod(fd, mode);
     }
 
     @Override public void fchown(FileDescriptor fd, int uid, int gid) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.fchown(fd, uid, gid);
+        super.fchown(fd, uid, gid);
     }
 
     // TODO: Untag newFd when needed for dup2(FileDescriptor oldFd, int newFd)
 
     @Override public void fdatasync(FileDescriptor fd) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.fdatasync(fd);
+        super.fdatasync(fd);
     }
 
     @Override public StructStat fstat(FileDescriptor fd) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.fstat(fd);
+        return super.fstat(fd);
     }
 
     @Override public StructStatVfs fstatvfs(FileDescriptor fd) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.fstatvfs(fd);
+        return super.fstatvfs(fd);
     }
 
     @Override public void fsync(FileDescriptor fd) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.fsync(fd);
+        super.fsync(fd);
     }
 
     @Override public void ftruncate(FileDescriptor fd, long length) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.ftruncate(fd, length);
+        super.ftruncate(fd, length);
+    }
+
+    @Override public InetAddress[] android_getaddrinfo(String node, StructAddrinfo hints, int netId) throws GaiException {
+        // With AI_NUMERICHOST flag set, the node must a numerical network address, therefore no
+        // host address lookups will be performed. In this case, it is fine to perform on main
+        // thread.
+        boolean isNumericHost = (hints.ai_flags & AI_NUMERICHOST) != 0;
+        if (!isNumericHost) {
+            BlockGuard.getThreadPolicy().onNetwork();
+        }
+        return super.android_getaddrinfo(node, hints, netId);
     }
 
     @Override public void lchown(String path, int uid, int gid) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.lchown(path, uid, gid);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.lchown(path, uid, gid);
     }
 
     @Override public void link(String oldPath, String newPath) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.link(oldPath, newPath);
+        BlockGuard.getVmPolicy().onPathAccess(oldPath);
+        BlockGuard.getVmPolicy().onPathAccess(newPath);
+        super.link(oldPath, newPath);
     }
 
     @Override public long lseek(FileDescriptor fd, long offset, int whence) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.lseek(fd, offset, whence);
+        return super.lseek(fd, offset, whence);
     }
 
     @Override public StructStat lstat(String path) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.lstat(path);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        return super.lstat(path);
     }
 
     @Override public void mkdir(String path, int mode) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.mkdir(path, mode);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.mkdir(path, mode);
     }
 
     @Override public void mkfifo(String path, int mode) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.mkfifo(path, mode);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.mkfifo(path, mode);
     }
 
     @Override public FileDescriptor open(String path, int flags, int mode) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
+        BlockGuard.getVmPolicy().onPathAccess(path);
         if ((flags & O_ACCMODE) != O_RDONLY) {
             BlockGuard.getThreadPolicy().onWriteToDisk();
         }
-        return os.open(path, flags, mode);
+        return super.open(path, flags, mode);
     }
 
     @Override public int poll(StructPollfd[] fds, int timeoutMs) throws ErrnoException {
@@ -213,87 +262,102 @@ public class BlockGuardOs extends ForwardingOs {
         if (timeoutMs != 0) {
             BlockGuard.getThreadPolicy().onNetwork();
         }
-        return os.poll(fds, timeoutMs);
+        return super.poll(fds, timeoutMs);
     }
 
     @Override public void posix_fallocate(FileDescriptor fd, long offset, long length) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.posix_fallocate(fd, offset, length);
+        super.posix_fallocate(fd, offset, length);
     }
 
     @Override public int pread(FileDescriptor fd, ByteBuffer buffer, long offset) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.pread(fd, buffer, offset);
+        return super.pread(fd, buffer, offset);
     }
 
     @Override public int pread(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount, long offset) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.pread(fd, bytes, byteOffset, byteCount, offset);
+        return super.pread(fd, bytes, byteOffset, byteCount, offset);
     }
 
     @Override public int pwrite(FileDescriptor fd, ByteBuffer buffer, long offset) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        return os.pwrite(fd, buffer, offset);
+        return super.pwrite(fd, buffer, offset);
     }
 
     @Override public int pwrite(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount, long offset) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        return os.pwrite(fd, bytes, byteOffset, byteCount, offset);
+        return super.pwrite(fd, bytes, byteOffset, byteCount, offset);
     }
 
     @Override public int read(FileDescriptor fd, ByteBuffer buffer) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.read(fd, buffer);
+        return super.read(fd, buffer);
     }
 
     @Override public int read(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.read(fd, bytes, byteOffset, byteCount);
+        return super.read(fd, bytes, byteOffset, byteCount);
     }
 
     @Override public String readlink(String path) throws ErrnoException {
       BlockGuard.getThreadPolicy().onReadFromDisk();
-      return os.readlink(path);
+      BlockGuard.getVmPolicy().onPathAccess(path);
+      return super.readlink(path);
     }
 
     @Override public String realpath(String path) throws ErrnoException {
       BlockGuard.getThreadPolicy().onReadFromDisk();
-      return os.realpath(path);
+      BlockGuard.getVmPolicy().onPathAccess(path);
+      return super.realpath(path);
     }
 
     @Override public int readv(FileDescriptor fd, Object[] buffers, int[] offsets, int[] byteCounts) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.readv(fd, buffers, offsets, byteCounts);
+        return super.readv(fd, buffers, offsets, byteCounts);
     }
 
     @Override public int recvfrom(FileDescriptor fd, ByteBuffer buffer, int flags, InetSocketAddress srcAddress) throws ErrnoException, SocketException {
         BlockGuard.getThreadPolicy().onNetwork();
-        return os.recvfrom(fd, buffer, flags, srcAddress);
+        return super.recvfrom(fd, buffer, flags, srcAddress);
     }
 
     @Override public int recvfrom(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount, int flags, InetSocketAddress srcAddress) throws ErrnoException, SocketException {
         BlockGuard.getThreadPolicy().onNetwork();
-        return os.recvfrom(fd, bytes, byteOffset, byteCount, flags, srcAddress);
+        return super.recvfrom(fd, bytes, byteOffset, byteCount, flags, srcAddress);
+    }
+
+    @Override public int recvmsg(FileDescriptor fd, StructMsghdr msg, int flags) throws ErrnoException, SocketException {
+        BlockGuard.getThreadPolicy().onNetwork();
+        return super.recvmsg(fd, msg, flags);
     }
 
     @Override public void remove(String path) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.remove(path);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.remove(path);
     }
 
     @Override public void rename(String oldPath, String newPath) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.rename(oldPath, newPath);
+        BlockGuard.getVmPolicy().onPathAccess(oldPath);
+        BlockGuard.getVmPolicy().onPathAccess(newPath);
+        super.rename(oldPath, newPath);
     }
 
-    @Override public long sendfile(FileDescriptor outFd, FileDescriptor inFd, MutableLong inOffset, long byteCount) throws ErrnoException {
+    @Override public long sendfile(FileDescriptor outFd, FileDescriptor inFd, Int64Ref offset, long byteCount) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        return os.sendfile(outFd, inFd, inOffset, byteCount);
+        return super.sendfile(outFd, inFd, offset, byteCount);
+    }
+
+    @Override public int sendmsg(FileDescriptor fd, StructMsghdr msg, int flags) throws ErrnoException, SocketException {
+        BlockGuard.getThreadPolicy().onNetwork();
+        return super.sendmsg(fd, msg, flags);
     }
 
     @Override public int sendto(FileDescriptor fd, ByteBuffer buffer, int flags, InetAddress inetAddress, int port) throws ErrnoException, SocketException {
         BlockGuard.getThreadPolicy().onNetwork();
-        return os.sendto(fd, buffer, flags, inetAddress, port);
+        return super.sendto(fd, buffer, flags, inetAddress, port);
     }
 
     @Override public int sendto(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount, int flags, InetAddress inetAddress, int port) throws ErrnoException, SocketException {
@@ -301,11 +365,11 @@ public class BlockGuardOs extends ForwardingOs {
         if (inetAddress != null) {
             BlockGuard.getThreadPolicy().onNetwork();
         }
-        return os.sendto(fd, bytes, byteOffset, byteCount, flags, inetAddress, port);
+        return super.sendto(fd, bytes, byteOffset, byteCount, flags, inetAddress, port);
     }
 
     @Override public FileDescriptor socket(int domain, int type, int protocol) throws ErrnoException {
-        final FileDescriptor fd = os.socket(domain, type, protocol);
+        final FileDescriptor fd = super.socket(domain, type, protocol);
         if (isInetDomain(domain)) {
             tagSocket(fd);
         }
@@ -313,7 +377,7 @@ public class BlockGuardOs extends ForwardingOs {
     }
 
     @Override public void socketpair(int domain, int type, int protocol, FileDescriptor fd1, FileDescriptor fd2) throws ErrnoException {
-        os.socketpair(domain, type, protocol, fd1, fd2);
+        super.socketpair(domain, type, protocol, fd1, fd2);
         if (isInetDomain(domain)) {
             tagSocket(fd1);
             tagSocket(fd2);
@@ -322,76 +386,94 @@ public class BlockGuardOs extends ForwardingOs {
 
     @Override public StructStat stat(String path) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.stat(path);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        return super.stat(path);
     }
 
     @Override public StructStatVfs statvfs(String path) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.statvfs(path);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        return super.statvfs(path);
     }
 
     @Override public void symlink(String oldPath, String newPath) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.symlink(oldPath, newPath);
+        BlockGuard.getVmPolicy().onPathAccess(oldPath);
+        BlockGuard.getVmPolicy().onPathAccess(newPath);
+        super.symlink(oldPath, newPath);
     }
 
     @Override public int write(FileDescriptor fd, ByteBuffer buffer) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        return os.write(fd, buffer);
+        return super.write(fd, buffer);
     }
 
     @Override public int write(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        return os.write(fd, bytes, byteOffset, byteCount);
+        return super.write(fd, bytes, byteOffset, byteCount);
     }
 
     @Override public int writev(FileDescriptor fd, Object[] buffers, int[] offsets, int[] byteCounts) throws ErrnoException, InterruptedIOException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        return os.writev(fd, buffers, offsets, byteCounts);
+        return super.writev(fd, buffers, offsets, byteCounts);
     }
 
     @Override public void execv(String filename, String[] argv) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        os.execv(filename, argv);
+        BlockGuard.getVmPolicy().onPathAccess(filename);
+        super.execv(filename, argv);
     }
 
     @Override public void execve(String filename, String[] argv, String[] envp)
             throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        os.execve(filename, argv, envp);
+        BlockGuard.getVmPolicy().onPathAccess(filename);
+        super.execve(filename, argv, envp);
     }
 
     @Override public byte[] getxattr(String path, String name) throws ErrnoException {
         BlockGuard.getThreadPolicy().onReadFromDisk();
-        return os.getxattr(path, name);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        return super.getxattr(path, name);
     }
 
     @Override public void msync(long address, long byteCount, int flags) throws ErrnoException {
         if ((flags & OsConstants.MS_SYNC) != 0) {
             BlockGuard.getThreadPolicy().onWriteToDisk();
         }
-        os.msync(address, byteCount, flags);
+        super.msync(address, byteCount, flags);
     }
 
     @Override public void removexattr(String path, String name) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.removexattr(path, name);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.removexattr(path, name);
     }
 
     @Override public void setxattr(String path, String name, byte[] value, int flags)
             throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.setxattr(path, name, value, flags);
+        BlockGuard.getVmPolicy().onPathAccess(path);
+        super.setxattr(path, name, value, flags);
     }
 
     @Override public int sendto(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount,
             int flags, SocketAddress address) throws ErrnoException, SocketException {
         BlockGuard.getThreadPolicy().onNetwork();
-        return os.sendto(fd, bytes, byteOffset, byteCount, flags, address);
+        return super.sendto(fd, bytes, byteOffset, byteCount, flags, address);
     }
 
     @Override public void unlink(String pathname) throws ErrnoException {
         BlockGuard.getThreadPolicy().onWriteToDisk();
-        os.unlink(pathname);
+        BlockGuard.getVmPolicy().onPathAccess(pathname);
+        super.unlink(pathname);
+    }
+
+    @Override public long splice(FileDescriptor fdIn, Int64Ref offIn, FileDescriptor fdOut, Int64Ref offOut, long len, int flags) throws ErrnoException {
+        // It's infeasible to figure out if splice will result in read or write (would require fstat to figure out which fd is pipe).
+        // So, signal both read and write.
+        BlockGuard.getThreadPolicy().onWriteToDisk();
+        BlockGuard.getThreadPolicy().onReadFromDisk();
+        return super.splice(fdIn, offIn, fdOut, offOut, len, flags);
     }
 }

@@ -18,8 +18,11 @@
 
 #include <string.h>
 
+#include <limits>
+
 #include "handle_scope-inl.h"
 #include "jni/jni_internal.h"
+#include "mirror/array-alloc-inl.h"
 #include "mirror/string-inl.h"
 #include "mirror/string.h"
 #include "native_util.h"
@@ -29,87 +32,6 @@
 #include "unicode/utf16.h"
 
 namespace art {
-
-/**
- * Approximates java.lang.UnsafeByteSequence so we don't have to pay the cost of calling back into
- * Java when converting a char[] to a UTF-8 byte[]. This lets us have UTF-8 conversions slightly
- * faster than ICU for large char[]s without paying for the NIO overhead with small char[]s.
- *
- * We could avoid this by keeping the UTF-8 bytes on the native heap until we're done and only
- * creating a byte[] on the Java heap when we know how big it needs to be, but one shouldn't lie
- * to the garbage collector (nor hide potentially large allocations from it).
- *
- * Because a call to append might require an allocation, it might fail. Callers should always
- * check the return value of append.
- */
-class NativeUnsafeByteSequence {
- public:
-  explicit NativeUnsafeByteSequence(JNIEnv* env)
-    : mEnv(env), mJavaArray(nullptr), mRawArray(nullptr), mSize(-1), mOffset(0) {
-  }
-
-  ~NativeUnsafeByteSequence() {
-    // Release our pointer to the raw array, copying changes back to the Java heap.
-    if (mRawArray != nullptr) {
-      mEnv->ReleaseByteArrayElements(mJavaArray, mRawArray, 0);
-    }
-  }
-
-  bool append(jbyte b) {
-    if (mOffset == mSize && !resize(mSize * 2)) {
-      return false;
-    }
-    mRawArray[mOffset++] = b;
-    return true;
-  }
-
-  bool resize(int newSize) {
-    if (newSize == mSize) {
-      return true;
-    }
-
-    // Allocate a new array.
-    jbyteArray newJavaArray = mEnv->NewByteArray(newSize);
-    if (newJavaArray == nullptr) {
-      return false;
-    }
-    jbyte* newRawArray = mEnv->GetByteArrayElements(newJavaArray, nullptr);
-    if (newRawArray == nullptr) {
-      return false;
-    }
-
-    // Copy data out of the old array and then let go of it.
-    // Note that we may be trimming the array.
-    if (mRawArray != nullptr) {
-      memcpy(newRawArray, mRawArray, mOffset);
-      mEnv->ReleaseByteArrayElements(mJavaArray, mRawArray, JNI_ABORT);
-      mEnv->DeleteLocalRef(mJavaArray);
-    }
-
-    // Point ourselves at the new array.
-    mJavaArray = newJavaArray;
-    mRawArray = newRawArray;
-    mSize = newSize;
-    return true;
-  }
-
-  jbyteArray toByteArray() {
-    // Trim any unused space, if necessary.
-    bool okay = resize(mOffset);
-    return okay ? mJavaArray : nullptr;
-  }
-
- private:
-  JNIEnv* mEnv;
-  jbyteArray mJavaArray;
-  jbyte* mRawArray;
-  jint mSize;
-  jint mOffset;
-
-  // Disallow copy and assignment.
-  NativeUnsafeByteSequence(const NativeUnsafeByteSequence&);
-  void operator=(const NativeUnsafeByteSequence&);
-};
 
 static void CharsetUtils_asciiBytesToChars(JNIEnv* env, jclass, jbyteArray javaBytes, jint offset,
                                            jint length, jcharArray javaChars) {
@@ -191,65 +113,65 @@ static jbyteArray CharsetUtils_toIsoLatin1Bytes(JNIEnv* env, jclass, jstring jav
     return charsToBytes(env, java_string, offset, length, 0xff);
 }
 
+// Encodes `count` chars, or only counts the bytes when `out` is null. A lone surrogate gives '?'.
+static int64_t EncodeUtf8(const uint16_t* in, int32_t count, uint8_t* out) {
+  int64_t size = 0;
+  auto put = [&](uint32_t byte) {
+    if (out != nullptr) {
+      out[size] = static_cast<uint8_t>(byte);
+    }
+    ++size;
+  };
+  for (int32_t i = 0; i < count; ++i) {
+    uint32_t ch = in[i];
+    if (ch < 0x80) {
+      put(ch);
+    } else if (ch < 0x800) {
+      put((ch >> 6) | 0xc0);
+      put((ch & 0x3f) | 0x80);
+    } else if (!U16_IS_SURROGATE(ch)) {
+      put((ch >> 12) | 0xe0);
+      put(((ch >> 6) & 0x3f) | 0x80);
+      put((ch & 0x3f) | 0x80);
+    } else if (U16_IS_LEAD(ch) && i + 1 != count && U16_IS_TRAIL(in[i + 1])) {
+      ch = U16_GET_SUPPLEMENTARY(ch, in[++i]);
+      put((ch >> 18) | 0xf0);
+      put(((ch >> 12) & 0x3f) | 0x80);
+      put(((ch >> 6) & 0x3f) | 0x80);
+      put((ch & 0x3f) | 0x80);
+    } else {
+      put('?');
+    }
+  }
+  return size;
+}
+
 static jbyteArray CharsetUtils_toUtf8Bytes(JNIEnv* env, jclass, jstring java_string, jint offset,
                                            jint length) {
-  ScopedObjectAccess soa(env);
+  ScopedFastNativeObjectAccess soa(env);
   StackHandleScope<1> hs(soa.Self());
   Handle<mirror::String> string(hs.NewHandle(soa.Decode<mirror::String>(java_string)));
   if (string == nullptr) {
     return nullptr;
   }
-
-  NativeUnsafeByteSequence out(env);
-  if (!out.resize(length)) {
+  const bool compressed = string->IsCompressed();
+  int64_t size = compressed ? length : EncodeUtf8(string->GetValue() + offset, length, nullptr);
+  if (size > std::numeric_limits<int32_t>::max()) {
+    soa.Self()->ThrowOutOfMemoryError("UTF-8 data is larger than an array");
     return nullptr;
   }
-
-  const int end = offset + length;
-  for (int i = offset; i < end; ++i) {
-    jint ch = string->CharAt(i);
-    if (ch < 0x80) {
-      // One byte.
-      if (!out.append(ch)) {
-        return nullptr;
-      }
-    } else if (ch < 0x800) {
-      // Two bytes.
-      if (!out.append((ch >> 6) | 0xc0) || !out.append((ch & 0x3f) | 0x80)) {
-        return nullptr;
-      }
-    } else if (U16_IS_SURROGATE(ch)) {
-      // A supplementary character.
-      jchar high = static_cast<jchar>(ch);
-      jchar low = (i + 1 != end) ? string->CharAt(i + 1) : 0;
-      if (!U16_IS_SURROGATE_LEAD(high) || !U16_IS_SURROGATE_TRAIL(low)) {
-        if (!out.append('?')) {
-          return nullptr;
-        }
-        continue;
-      }
-      // Now we know we have a *valid* surrogate pair, we can consume the low surrogate.
-      ++i;
-      ch = U16_GET_SUPPLEMENTARY(high, low);
-      // Four bytes.
-      jbyte b1 = (ch >> 18) | 0xf0;
-      jbyte b2 = ((ch >> 12) & 0x3f) | 0x80;
-      jbyte b3 = ((ch >> 6) & 0x3f) | 0x80;
-      jbyte b4 = (ch & 0x3f) | 0x80;
-      if (!out.append(b1) || !out.append(b2) || !out.append(b3) || !out.append(b4)) {
-        return nullptr;
-      }
-    } else {
-      // Three bytes.
-      jbyte b1 = (ch >> 12) | 0xe0;
-      jbyte b2 = ((ch >> 6) & 0x3f) | 0x80;
-      jbyte b3 = (ch & 0x3f) | 0x80;
-      if (!out.append(b1) || !out.append(b2) || !out.append(b3)) {
-        return nullptr;
-      }
-    }
+  ObjPtr<mirror::ByteArray> bytes =
+      mirror::ByteArray::Alloc(soa.Self(), static_cast<int32_t>(size));
+  if (bytes == nullptr) {
+    return nullptr;
   }
-  return out.toByteArray();
+  uint8_t* out = reinterpret_cast<uint8_t*>(bytes->GetData());
+  if (compressed) {
+    memcpy(out, string->GetValueCompressed() + offset, length);
+  } else {
+    EncodeUtf8(string->GetValue() + offset, length, out);
+  }
+  return soa.AddLocalReference<jbyteArray>(bytes);
 }
 
 static JNINativeMethod gMethods[] = {

@@ -459,6 +459,15 @@ public final class Byte extends Number implements Comparable<Byte> {
     }
 
     /**
+     * Compares two {@code byte} values numerically treating the values as unsigned.
+     *
+     * @since 9
+     */
+    public static int compareUnsigned(byte x, byte y) {
+        return Byte.toUnsignedInt(x) - Byte.toUnsignedInt(y);
+    }
+
+    /**
      * Converts the argument to an {@code int} by an unsigned
      * conversion.  In an unsigned conversion to an {@code int}, the
      * high-order 24 bits of the {@code int} are zero and the

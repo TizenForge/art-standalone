@@ -37,7 +37,6 @@ extern "C" {
 extern void register_java_io_Console(JNIEnv* env);
 extern void register_java_io_FileDescriptor(JNIEnv*);
 extern void register_java_io_FileInputStream(JNIEnv*);
-extern void register_java_io_FileOutputStream(JNIEnv*);
 extern void register_java_io_ObjectInputStream(JNIEnv*);
 extern void register_java_io_ObjectOutputStream(JNIEnv*);
 extern void register_java_io_ObjectStreamClass(JNIEnv*);
@@ -100,7 +99,6 @@ jint JNI_OnLoad(JavaVM* vm, void*) { JNIEnv* env;
     register_sun_nio_ch_FileChannelImpl(env);
     register_sun_nio_ch_FileDispatcherImpl(env);
     register_java_io_Console(env);
-    register_java_io_FileOutputStream(env);
     register_java_io_FileInputStream(env);
     register_java_io_FileDescriptor(env);
     register_java_io_ObjectInputStream(env);

@@ -2168,7 +2168,7 @@ public final class String
      * @spec JSR-51
      */
     public String replaceFirst(String regex, String replacement) {
-        return Pattern.compile(regex).matcher(this).replaceFirst(replacement);
+        return Pattern.replace(regex, this, replacement, false);
     }
 
     /**
@@ -2213,7 +2213,7 @@ public final class String
      * @spec JSR-51
      */
     public String replaceAll(String regex, String replacement) {
-        return Pattern.compile(regex).matcher(this).replaceAll(replacement);
+        return Pattern.replace(regex, this, replacement, true);
     }
 
     /**
@@ -2381,7 +2381,7 @@ public final class String
             return fast;
         }
 
-        return Pattern.compile(regex).split(this, limit);
+        return Pattern.split(regex, this, limit);
     }
 
     /**

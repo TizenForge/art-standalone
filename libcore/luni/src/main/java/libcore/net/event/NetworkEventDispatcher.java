@@ -16,13 +16,16 @@
 
 package libcore.net.event;
 
+
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * A singleton used to dispatch network events to registered listeners.
+ *
+ * @hide
  */
-public class NetworkEventDispatcher {
+public final class NetworkEventDispatcher {
 
   private static final NetworkEventDispatcher instance = new NetworkEventDispatcher();
 
@@ -31,18 +34,24 @@ public class NetworkEventDispatcher {
 
   /**
    * Returns the shared {@link NetworkEventDispatcher} instance.
+   *
+   * @return singleton instance of {@link NetworkEventDispatcher}
+   *
+   * @hide
    */
   public static NetworkEventDispatcher getInstance() {
     return instance;
   }
 
-  /** Visible for testing. Use {@link #getInstance()} instead. */
-  protected NetworkEventDispatcher() {
+  /** @hide Visible for testing. Use {@link #getInstance()} instead. */
+  public NetworkEventDispatcher() {
   }
 
   /**
    * Registers a listener to be notified when network events occur.
    * It can be deregistered using {@link #removeListener(NetworkEventListener)}
+   *
+   * @hide
    */
   public void addListener(NetworkEventListener toAdd) {
     if (toAdd == null) {
@@ -54,6 +63,8 @@ public class NetworkEventDispatcher {
   /**
    * De-registers a listener previously added with {@link #addListener(NetworkEventListener)}. If
    * the listener was not previously registered this is a no-op.
+   *
+   * @hide
    */
   public void removeListener(NetworkEventListener toRemove) {
     for (NetworkEventListener listener : listeners) {
@@ -66,8 +77,10 @@ public class NetworkEventDispatcher {
 
   /**
    * Notifies registered listeners of a network configuration change.
+   *
+   * @hide
    */
-  public void onNetworkConfigurationChanged() {
+  public void dispatchNetworkConfigurationChange() {
     for (NetworkEventListener listener : listeners) {
       try {
         listener.onNetworkConfigurationChanged();

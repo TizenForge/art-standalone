@@ -904,8 +904,11 @@ openjdk_javadoc_files := \
     ojluni/src/main/java/java/util/HashMap.java \
     ojluni/src/main/java/java/util/HashSet.java \
     ojluni/src/main/java/java/util/Hashtable.java \
-    ojluni/src/main/java/java/util/IcuTimeZone.java \
     ojluni/src/main/java/java/util/IdentityHashMap.java \
+    ojluni/src/main/java/java/util/ImmutableCollections.java \
+    ojluni/src/main/java/java/util/KeyValueHolder.java \
+    ojluni/src/main/java/jdk/internal/util/Preconditions.java \
+    ojluni/src/main/java/jdk/internal/vm/annotation/Stable.java \
     ojluni/src/main/java/java/util/IllegalFormatCodePointException.java \
     ojluni/src/main/java/java/util/IllegalFormatConversionException.java \
     ojluni/src/main/java/java/util/IllegalFormatException.java \
@@ -957,6 +960,7 @@ openjdk_javadoc_files := \
     ojluni/src/main/java/java/util/concurrent/ExecutorCompletionService.java \
     ojluni/src/main/java/java/util/concurrent/ExecutorService.java \
     ojluni/src/main/java/java/util/concurrent/Executors.java \
+    ojluni/src/main/java/java/util/concurrent/Flow.java \
     ojluni/src/main/java/java/util/concurrent/ForkJoinPool.java \
     ojluni/src/main/java/java/util/concurrent/ForkJoinTask.java \
     ojluni/src/main/java/java/util/concurrent/ForkJoinWorkerThread.java \

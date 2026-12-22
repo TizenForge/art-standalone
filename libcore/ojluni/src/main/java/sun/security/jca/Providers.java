@@ -101,9 +101,9 @@ public class Providers {
         // by EC itself. So it's still safe to be listed here.
         "sun.security.ec.SunEC",
         */
+        "com.android.org.conscrypt.OpenSSLProvider",
         "com.android.org.bouncycastle.jce.provider.BouncyCastleProvider",
-        "org.apache.harmony.security.provider.crypto.CryptoProvider", // we need SecureRandom
-        "com.wolfssl.provider.jsse.WolfSSLProvider",
+        "com.android.org.conscrypt.JSSEProvider",
         // END Android-changed: Use Conscrypt and BC, not the sun.security providers.
         BACKUP_PROVIDER_CLASSNAME,
     };
@@ -263,4 +263,25 @@ public class Providers {
         threadListsUsed--;
     }
 
+    // BEGIN Android-added: Functions of the Bouncy Castle deprecation.
+    /** @hide */
+    public static final int DEFAULT_MAXIMUM_ALLOWABLE_TARGET_API_LEVEL_FOR_BC_DEPRECATION = 27;
+
+    private static int maximumAllowableApiLevelForBcDeprecation =
+            DEFAULT_MAXIMUM_ALLOWABLE_TARGET_API_LEVEL_FOR_BC_DEPRECATION;
+
+    /**
+     * Keeps the value but has no effect, because each target API level gets the algorithms.
+     *
+     * @hide
+     */
+    public static void setMaximumAllowableApiLevelForBcDeprecation(int targetApiLevel) {
+        maximumAllowableApiLevelForBcDeprecation = targetApiLevel;
+    }
+
+    /** @hide */
+    public static int getMaximumAllowableApiLevelForBcDeprecation() {
+        return maximumAllowableApiLevelForBcDeprecation;
+    }
+    // END Android-added: Functions of the Bouncy Castle deprecation.
 }

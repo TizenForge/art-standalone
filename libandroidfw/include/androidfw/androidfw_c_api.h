@@ -559,6 +559,9 @@ int32_t ResXMLParser_getAttributeData(const struct ResXMLParser *parser, size_t 
 ssize_t ResXMLParser_indexOfID(const struct ResXMLParser *parser);
 ssize_t ResXMLParser_indexOfClass(const struct ResXMLParser *parser);
 ssize_t ResXMLParser_indexOfStyle(const struct ResXMLParser *parser);
+int32_t ResXMLParser_getTextID(const struct ResXMLParser *parser);
+int32_t ResXMLParser_getElementNamespaceID(const struct ResXMLParser *parser);
+int32_t ResXMLParser_getAttributeNamespaceID(const struct ResXMLParser *parser, size_t idx);
 uint32_t ResXMLParser_getSourceResId(const struct ResXMLParser *parser);
 void ResXMLParser_getAttributeValue(const struct ResXMLParser *parser, size_t idx, struct Res_value *outValue);
 void ResXMLParser_delete(struct ResXMLParser *parser);

@@ -34,11 +34,12 @@ namespace art {
 template <typename ElfTypes>
 class ElfDebugReader {
  public:
-  // Note that the input buffer might be misaligned.
-  typedef typename ElfTypes::Ehdr ALIGNED(1) Elf_Ehdr;
-  typedef typename ElfTypes::Shdr ALIGNED(1) Elf_Shdr;
-  typedef typename ElfTypes::Sym ALIGNED(1) Elf_Sym;
-  typedef typename ElfTypes::Addr ALIGNED(1) Elf_Addr;
+  // The input buffer might be misaligned, so the reader copies these structures. GCC drops
+  // ALIGNED(1) from a typedef that is a template argument, and then uses LDM, which faults.
+  typedef typename ElfTypes::Ehdr Elf_Ehdr;
+  typedef typename ElfTypes::Shdr Elf_Shdr;
+  typedef typename ElfTypes::Sym Elf_Sym;
+  typedef typename ElfTypes::Addr Elf_Addr;
 
   // Call Frame Information.
   struct CFI {
@@ -60,18 +61,21 @@ class ElfDebugReader {
   } PACKED(1);
 
   explicit ElfDebugReader(ArrayRef<const uint8_t> file) : file_(file) {
-    header_ = Read<Elf_Ehdr>(/*offset=*/ 0);
-    CHECK_EQ(header_->e_ident[0], ELFMAG0);
-    CHECK_EQ(header_->e_ident[1], ELFMAG1);
-    CHECK_EQ(header_->e_ident[2], ELFMAG2);
-    CHECK_EQ(header_->e_ident[3], ELFMAG3);
-    CHECK_EQ(header_->e_ehsize, sizeof(Elf_Ehdr));
-    CHECK_EQ(header_->e_shentsize, sizeof(Elf_Shdr));
+    header_ = Copy<Elf_Ehdr>(/*offset=*/ 0);
+    CHECK_EQ(header_.e_ident[0], ELFMAG0);
+    CHECK_EQ(header_.e_ident[1], ELFMAG1);
+    CHECK_EQ(header_.e_ident[2], ELFMAG2);
+    CHECK_EQ(header_.e_ident[3], ELFMAG3);
+    CHECK_EQ(header_.e_ehsize, sizeof(Elf_Ehdr));
+    CHECK_EQ(header_.e_shentsize, sizeof(Elf_Shdr));
 
     // Find all ELF sections.
-    sections_ = Read<Elf_Shdr>(header_->e_shoff, header_->e_shnum);
+    sections_.reserve(header_.e_shnum);
+    for (size_t i = 0; i < header_.e_shnum; i++) {
+      sections_.push_back(Copy<Elf_Shdr>(header_.e_shoff + i * sizeof(Elf_Shdr)));
+    }
     for (const Elf_Shdr& section : sections_) {
-      const char* name = Read<char>(sections_[header_->e_shstrndx].sh_offset + section.sh_name);
+      const char* name = Read<char>(sections_[header_.e_shstrndx].sh_offset + section.sh_name);
       section_map_[std::string_view(name)] = &section;
     }
 
@@ -88,9 +92,9 @@ class ElfDebugReader {
       : ElfDebugReader(ArrayRef<const uint8_t>(file)) {
   }
 
-  const Elf_Ehdr* GetHeader() { return header_; }
+  const Elf_Ehdr* GetHeader() { return &header_; }
 
-  ArrayRef<Elf_Shdr> GetSections() { return sections_; }
+  ArrayRef<const Elf_Shdr> GetSections() { return ArrayRef<const Elf_Shdr>(sections_); }
 
   const Elf_Shdr* GetSection(const char* name) { return section_map_[name]; }
 
@@ -102,7 +106,8 @@ class ElfDebugReader {
     if (symtab != nullptr && strtab != nullptr) {
       CHECK_EQ(symtab->sh_entsize, sizeof(Elf_Sym));
       size_t count = symtab->sh_size / sizeof(Elf_Sym);
-      for (const Elf_Sym& symbol : Read<Elf_Sym>(symtab->sh_offset, count)) {
+      for (size_t i = 0; i < count; i++) {
+        const Elf_Sym symbol = Copy<Elf_Sym>(symtab->sh_offset + i * sizeof(Elf_Sym));
         if (ELF_ST_TYPE(symbol.st_info) == STT_FUNC && &sections_[symbol.st_shndx] == text) {
           visit_sym(symbol, Read<char>(strtab->sh_offset + symbol.st_name));
         }
@@ -120,7 +125,8 @@ class ElfDebugReader {
     if (dynsym != nullptr && dynstr != nullptr) {
       CHECK_EQ(dynsym->sh_entsize, sizeof(Elf_Sym));
       size_t count = dynsym->sh_size / sizeof(Elf_Sym);
-      for (const Elf_Sym& symbol : Read<Elf_Sym>(dynsym->sh_offset, count)) {
+      for (size_t i = 0; i < count; i++) {
+        const Elf_Sym symbol = Copy<Elf_Sym>(dynsym->sh_offset + i * sizeof(Elf_Sym));
         visit_sym(symbol, Read<char>(dynstr->sh_offset + symbol.st_name));
       }
     }
@@ -155,14 +161,22 @@ class ElfDebugReader {
   }
 
   template<typename T>
+  T Copy(size_t offset) {
+    DCHECK_LE(offset + sizeof(T), file_.size());
+    T value;
+    memcpy(&value, file_.data() + offset, sizeof(T));
+    return value;
+  }
+
+  template<typename T>
   ArrayRef<const T> Read(size_t offset, size_t count) {
     DCHECK_LE(offset + count * sizeof(T), file_.size());
     return ArrayRef<const T>(Read<T>(offset), count);
   }
 
   ArrayRef<const uint8_t> const file_;
-  const Elf_Ehdr* header_;
-  ArrayRef<const Elf_Shdr> sections_;
+  Elf_Ehdr header_;
+  std::vector<Elf_Shdr> sections_;
   std::unordered_map<std::string_view, const Elf_Shdr*> section_map_;
   std::vector<uint8_t> decompressed_gnu_debugdata_;
   std::unique_ptr<ElfDebugReader> gnu_debugdata_reader_;

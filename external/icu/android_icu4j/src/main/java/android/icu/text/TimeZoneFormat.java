@@ -1,6 +1,6 @@
 /* GENERATED SOURCE. DO NOT MODIFY. */
 // © 2016 and later: Unicode, Inc. and others.
-// License & terms of use: http://www.unicode.org/copyright.html#License
+// License & terms of use: http://www.unicode.org/copyright.html
 /*
  *******************************************************************************
  * Copyright (C) 2011-2016, International Business Machines Corporation and
@@ -33,6 +33,7 @@ import java.util.Set;
 
 import android.icu.impl.ICUData;
 import android.icu.impl.ICUResourceBundle;
+import android.icu.impl.PatternProps;
 import android.icu.impl.SoftCache;
 import android.icu.impl.TZDBTimeZoneNames;
 import android.icu.impl.TextTrieMap;
@@ -673,7 +674,7 @@ public class TimeZoneFormat extends UFormat implements Freezable<TimeZoneFormat>
      * Sets the default parse options.
      * <p>
      * <b>Note:</b> By default, an instance of <code>TimeZoneFormat</code>
-     * created by {#link {@link #getInstance(ULocale)} has no parse options set.
+     * created by {@link #getInstance(ULocale)} has no parse options set.
      *
      * @param options the default parse options.
      * @return this object.
@@ -2327,7 +2328,26 @@ public class TimeZoneFormat extends UFormat implements Freezable<TimeZoneFormat>
             if (patternItems[i] instanceof String) {
                 String patStr = (String)patternItems[i];
                 int len = patStr.length();
-                if (!text.regionMatches(true, idx, patStr, 0, len)) {
+                int patIdx = 0;
+                if (i == 0) {
+                    // When TimeZoneFormat parse() is called from SimpleDateFormat,
+                    // leading space characters might be truncated. If the first pattern text
+                    // starts with such character (e.g. Bidi control), then we need to
+                    // skip the leading space characters.
+                    if (idx < text.length() && !PatternProps.isWhiteSpace(text.codePointAt(idx))) {
+                        while (len > 0) {
+                            int cp = patStr.codePointAt(patIdx);
+                            if (PatternProps.isWhiteSpace(cp)) {
+                                int cpLen = Character.charCount(cp);
+                                len -= cpLen;
+                                patIdx += cpLen;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!text.regionMatches(true, idx, patStr, patIdx, len)) {
                     failed = true;
                     break;
                 }
@@ -2941,11 +2961,11 @@ public class TimeZoneFormat extends UFormat implements Freezable<TimeZoneFormat>
             }
         }
 
-        int[] matchLen = new int[] {0};
-        Iterator<String> itr = ZONE_ID_TRIE.get(text, pos.getIndex(), matchLen);
+        TextTrieMap.Output trieOutput = new TextTrieMap.Output();
+        Iterator<String> itr = ZONE_ID_TRIE.get(text, pos.getIndex(), trieOutput);
         if (itr != null) {
             resolvedID = itr.next();
-            pos.setIndex(pos.getIndex() + matchLen[0]);
+            pos.setIndex(pos.getIndex() + trieOutput.matchLength);
         } else {
             // TODO
             // We many need to handle rule based custom zone ID (See ZoneMeta.parseCustomID),
@@ -2984,11 +3004,11 @@ public class TimeZoneFormat extends UFormat implements Freezable<TimeZoneFormat>
             }
         }
 
-        int[] matchLen = new int[] {0};
-        Iterator<String> itr = SHORT_ZONE_ID_TRIE.get(text, pos.getIndex(), matchLen);
+        TextTrieMap.Output trieOutput = new TextTrieMap.Output();
+        Iterator<String> itr = SHORT_ZONE_ID_TRIE.get(text, pos.getIndex(), trieOutput);
         if (itr != null) {
             resolvedID = itr.next();
-            pos.setIndex(pos.getIndex() + matchLen[0]);
+            pos.setIndex(pos.getIndex() + trieOutput.matchLength);
         } else {
             pos.setErrorIndex(pos.getIndex());
         }

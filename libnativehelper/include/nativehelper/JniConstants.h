@@ -79,6 +79,7 @@ struct JniConstants {
     static jclass structUcredClass;
     static jclass structUtsnameClass;
     static jclass unixSocketAddressClass;
+    static jclass vmSocketAddressClass;
     static jclass zipEntryClass;
 };
 

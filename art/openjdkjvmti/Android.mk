@@ -1,5 +1,6 @@
 LOCAL_PATH := $(call my-dir)
 libopenjdkjvmti_defaults_SHARED_LIBS = libbase
+libopenjdkjvmti_defaults_INCLUDE_DIRS = art/openjdkjvmti/include
 libopenjdkjvmti_defaults_SRCS     =  \
         deopt_manager.cc \
         events.cc \

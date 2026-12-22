@@ -229,7 +229,7 @@ public final class Math {
      * @since   1.2
      */
     public static double toRadians(double angdeg) {
-        return angdeg / 180.0 * PI;
+        return angdeg * 0.017453292519943295;
     }
 
     /**
@@ -245,7 +245,7 @@ public final class Math {
      * @since   1.2
      */
     public static double toDegrees(double angrad) {
-        return angrad * 180.0 / PI;
+        return angrad * 57.29577951308232;
     }
 
     /**
@@ -2371,5 +2371,60 @@ public final class Math {
         return Float.intBitsToFloat(((n + FloatConsts.EXP_BIAS) <<
                                      (FloatConsts.SIGNIFICAND_WIDTH-1))
                                     & FloatConsts.EXP_BIT_MASK);
+    }
+
+    /**
+     * Returns the exact mathematical product of the arguments.
+     *
+     * @since 9
+     */
+    public static long multiplyFull(int x, int y) {
+        return (long) x * (long) y;
+    }
+
+    /**
+     * Returns the product of the arguments, throwing an exception if the result overflows a
+     * {@code long}.
+     *
+     * @throws ArithmeticException if the result overflows a long
+     * @since 9
+     */
+    public static long multiplyExact(long x, int y) {
+        return multiplyExact(x, (long) y);
+    }
+
+    /**
+     * Returns the most significant 64 bits of the 128-bit product of two 64-bit factors.
+     *
+     * @since 9
+     */
+    public static long multiplyHigh(long x, long y) {
+        long xHigh = x >> 32;
+        long xLow = x & 0xffffffffL;
+        long yHigh = y >> 32;
+        long yLow = y & 0xffffffffL;
+        long t = xHigh * yLow + ((xLow * yLow) >>> 32);
+        long u = xLow * yHigh + (t & 0xffffffffL);
+        return xHigh * yHigh + (t >> 32) + (u >> 32);
+    }
+
+    /**
+     * Returns the largest {@code long} value that is less than or equal to the algebraic quotient.
+     *
+     * @throws ArithmeticException if the divisor {@code y} is zero
+     * @since 9
+     */
+    public static long floorDiv(long x, int y) {
+        return floorDiv(x, (long) y);
+    }
+
+    /**
+     * Returns the floor modulus of the arguments.
+     *
+     * @throws ArithmeticException if the divisor {@code y} is zero
+     * @since 9
+     */
+    public static int floorMod(long x, int y) {
+        return (int) floorMod(x, (long) y);
     }
 }

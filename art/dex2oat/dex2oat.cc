@@ -1039,8 +1039,9 @@ class Dex2Oat final {
       case InstructionSet::kX86_64:
       case InstructionSet::kMips:
       case InstructionSet::kMips64:
-        compiler_options_->implicit_null_checks_ = true;
-        compiler_options_->implicit_so_checks_ = true;
+        compiler_options_->implicit_null_checks_ = false;
+        compiler_options_->implicit_so_checks_ =
+            !HasExplicitStackOverflowChecks(compiler_options_->GetInstructionSet());
         break;
 
       default:

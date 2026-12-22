@@ -26,7 +26,7 @@
 package sun.nio.fs;
 
 import java.nio.file.Path;
-import libcore.net.MimeUtils;
+import libcore.content.type.MimeMap;
 
 /**
  * File type detector that uses a file extension to look up its MIME type
@@ -48,7 +48,7 @@ class MimeTypesFileTypeDetector extends AbstractFileTypeDetector {
         // Case-sensitive search
         String mimeType;
         do {
-            mimeType = MimeUtils.guessMimeTypeFromExtension(ext);
+            mimeType = MimeMap.getDefault().guessMimeTypeFromExtension(ext);
             if (mimeType == null)
                 ext = getExtension(ext);
         } while (mimeType == null && !ext.isEmpty());

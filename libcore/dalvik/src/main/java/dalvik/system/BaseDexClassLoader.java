@@ -16,12 +16,20 @@
 
 package dalvik.system;
 
+
 import java.io.File;
+import java.io.IOException;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import sun.misc.CompoundEnumeration;
 
 /**
  * Base class for common functionality between various dex-based
@@ -40,11 +48,23 @@ public class BaseDexClassLoader extends ClassLoader {
      * are constructed and will be active only after this field is set with
      * {@link BaseDexClassLoader#setReporter}.
      */
-    /* @NonNull */ private static volatile Reporter reporter = null;
+    /* */ private static volatile Reporter reporter = null;
 
     private final DexPathList pathList;
 
-    protected final ClassLoader[] sharedLibraryLoaders = null;
+    /**
+     * Array of ClassLoaders that can be used to load classes and resources that the code in
+     * {@code pathList} may depend on. This is used to implement Android's
+     * <a href=https://developer.android.com/guide/topics/manifest/uses-library-element>
+     * shared libraries</a> feature.
+     * <p>The shared library loaders are always checked before the {@code pathList} when looking
+     * up classes and resources.
+     *
+     * <p>{@code null} if the class loader has no shared library.
+     *
+     * @hide
+     */
+    protected final ClassLoader[] sharedLibraryLoaders;
 
     /**
      * Constructs an instance.
@@ -55,7 +75,7 @@ public class BaseDexClassLoader extends ClassLoader {
      * @param dexPath the list of jar/apk files containing classes and
      * resources, delimited by {@code File.pathSeparator}, which
      * defaults to {@code ":"} on Android.
-     * @param optimizedDirectory this parameter is deprecated and has no effect
+     * @param optimizedDirectory this parameter is deprecated and has no effect since API level 26.
      * @param librarySearchPath the list of directories containing native
      * libraries, delimited by {@code File.pathSeparator}; may be
      * {@code null}
@@ -63,44 +83,151 @@ public class BaseDexClassLoader extends ClassLoader {
      */
     public BaseDexClassLoader(String dexPath, File optimizedDirectory,
             String librarySearchPath, ClassLoader parent) {
+        this(dexPath, librarySearchPath, parent, null, false);
+    }
+
+    /**
+     * @hide
+     */
+    public BaseDexClassLoader(String dexPath, File optimizedDirectory,
+            String librarySearchPath, ClassLoader parent, boolean isTrusted) {
+        this(dexPath, librarySearchPath, parent, null, isTrusted);
+    }
+
+    /**
+     * @hide
+     */
+    public BaseDexClassLoader(String dexPath,
+            String librarySearchPath, ClassLoader parent, ClassLoader[] libraries) {
+        this(dexPath, librarySearchPath, parent, libraries, false);
+    }
+
+    /**
+     * BaseDexClassLoader implements the Android
+     * <a href=https://developer.android.com/guide/topics/manifest/uses-library-element>
+     * shared libraries</a> feature by changing the typical parent delegation mechanism
+     * of class loaders.
+     * <p> Each shared library is associated with its own class loader, which is added to a list of
+     * class loaders this BaseDexClassLoader tries to load from in order, immediately checking
+     * after the parent.
+     * The shared library loaders are always checked before the {@code pathList} when looking
+     * up classes and resources.
+     *
+     * @hide
+     */
+    public BaseDexClassLoader(String dexPath,
+            String librarySearchPath, ClassLoader parent, ClassLoader[] sharedLibraryLoaders,
+            boolean isTrusted) {
         super(parent);
+        // Setup shared libraries before creating the path list. ART relies on the class loader
+        // hierarchy being finalized before loading dex files.
+        this.sharedLibraryLoaders = sharedLibraryLoaders == null
+                ? null
+                : Arrays.copyOf(sharedLibraryLoaders, sharedLibraryLoaders.length);
         this.pathList = new DexPathList(this, dexPath, librarySearchPath, null);
 
-        if (reporter != null) {
-            reportClassLoaderChain();
-        }
+        reportClassLoaderChain();
     }
 
     /**
      * Reports the current class loader chain to the registered {@code reporter}.
-     * The chain is reported only if all its elements are {@code BaseDexClassLoader}.
+     *
+     * @hide
      */
-    private void reportClassLoaderChain() {
-        ArrayList<BaseDexClassLoader> classLoadersChain = new ArrayList<>();
-        ArrayList<String> classPaths = new ArrayList<>();
+    public void reportClassLoaderChain() {
+        if (reporter == null) {
+            return;
+        }
 
-        classLoadersChain.add(this);
-        classPaths.add(String.join(File.pathSeparator, pathList.getDexPaths()));
+        String[] classPathAndClassLoaderContexts = computeClassLoaderContexts();
+        if (classPathAndClassLoaderContexts.length == 0) {
+            return;
+        }
+        Map<String, String> dexFileMapping =
+                new HashMap<>(classPathAndClassLoaderContexts.length / 2);
+        for (int i = 0; i < classPathAndClassLoaderContexts.length; i += 2) {
+            dexFileMapping.put(classPathAndClassLoaderContexts[i],
+                    classPathAndClassLoaderContexts[i + 1]);
+        }
+        reporter.report(Collections.unmodifiableMap(dexFileMapping));
+    }
 
-        boolean onlySawSupportedClassLoaders = true;
-        ClassLoader bootClassLoader = ClassLoader.getSystemClassLoader().getParent();
-        ClassLoader current = getParent();
+    /**
+     * Computes the classloader contexts for each classpath entry in {@code pathList.getDexPaths()}.
+     *
+     * Note that this method is not thread safe, i.e. it is the responsibility of the caller to
+     * ensure that {@code pathList.getDexPaths()} is not modified concurrently with this method
+     * being called.
+     *
+     * @return A non-null array of non-null strings of length
+     *   {@code 2 * pathList.getDexPaths().size()}. Every even index (0 is even here) is a dex file
+     *   path and every odd entry is the class loader context used to load the previously listed dex
+     *   file. E.g. a result might be {@code { "foo.dex", "PCL[]", "bar.dex", "PCL[foo.dex]" } }.
+     */
+    private String[] computeClassLoaderContexts() {
+        List<String> paths = pathList.getDexPaths();
+        String loaders = encodeParents(this);
+        String[] result = new String[paths.size() * 2];
+        for (int i = 0; i < paths.size(); i++) {
+            String own = loaders == null ? null : encodeLoader(this, paths.subList(0, i));
+            result[2 * i] = paths.get(i);
+            result[2 * i + 1] = own == null ? UNSUPPORTED_CONTEXT : own + loaders;
+        }
+        return result;
+    }
 
-        while (current != null && current != bootClassLoader) {
-            if (current instanceof BaseDexClassLoader) {
-                BaseDexClassLoader bdcCurrent = (BaseDexClassLoader) current;
-                classLoadersChain.add(bdcCurrent);
-                classPaths.add(String.join(File.pathSeparator, bdcCurrent.pathList.getDexPaths()));
-            } else {
-                onlySawSupportedClassLoaders = false;
-                break;
+    private static final String UNSUPPORTED_CONTEXT = "=UnsupportedClassLoaderContext=";
+
+    /** Returns the encoded parents of the loader, or {@code null} for an unsupported loader. */
+    private static String encodeParents(ClassLoader loader) {
+        StringBuilder sb = new StringBuilder();
+        ClassLoader parent = loader.getParent();
+        while (parent != null && parent.getClass() != BOOT_CLASS_LOADER_CLASS) {
+            String encoded = parent instanceof BaseDexClassLoader
+                    ? encodeLoader((BaseDexClassLoader) parent,
+                            ((BaseDexClassLoader) parent).pathList.getDexPaths())
+                    : null;
+            if (encoded == null) {
+                return null;
             }
-            current = current.getParent();
+            sb.append(';').append(encoded);
+            parent = parent.getParent();
         }
+        return sb.toString();
+    }
 
-        if (onlySawSupportedClassLoaders) {
-            reporter.report(classLoadersChain, classPaths);
+    private static final Class<?> BOOT_CLASS_LOADER_CLASS =
+            Object.class.getClassLoader() == null ? null : Object.class.getClassLoader().getClass();
+
+    private static String encodeLoader(BaseDexClassLoader loader, List<String> paths) {
+        Class<?> type = loader.getClass();
+        StringBuilder sb = new StringBuilder();
+        if (type == PathClassLoader.class || type == DexClassLoader.class) {
+            sb.append("PCL[").append(String.join(File.pathSeparator, paths)).append(']');
+        } else if (type == DelegateLastClassLoader.class) {
+            sb.append("DLC[").append(String.join(File.pathSeparator, paths)).append(']');
+        } else if (type == InMemoryDexClassLoader.class) {
+            sb.append("IMC[<unknown>]");
+        } else {
+            return null;
         }
+        ClassLoader[] libraries = loader.sharedLibraryLoaders;
+        if (libraries != null && libraries.length > 0) {
+            List<String> encoded = new ArrayList<>(libraries.length);
+            for (ClassLoader library : libraries) {
+                String own = library instanceof BaseDexClassLoader
+                        ? encodeLoader((BaseDexClassLoader) library,
+                                ((BaseDexClassLoader) library).pathList.getDexPaths())
+                        : null;
+                String parents = own == null ? null : encodeParents(library);
+                if (parents == null) {
+                    return null;
+                }
+                encoded.add(own + parents);
+            }
+            sb.append('{').append(String.join("#", encoded)).append('}');
+        }
+        return sb.toString();
     }
 
     /**
@@ -109,18 +236,31 @@ public class BaseDexClassLoader extends ClassLoader {
      * dexFile must be an in-memory representation of a full dexFile.
      *
      * @param dexFiles the array of in-memory dex files containing classes.
+     * @param librarySearchPath the list of directories containing native
+     *   libraries, delimited by {@code File.pathSeparator}; may be {@code null}
      * @param parent the parent class loader
      *
      * @hide
      */
-    public BaseDexClassLoader(ByteBuffer[] dexFiles, ClassLoader parent) {
-        // TODO We should support giving this a library search path maybe.
+    public BaseDexClassLoader(ByteBuffer[] dexFiles, String librarySearchPath, ClassLoader parent) {
         super(parent);
-        this.pathList = new DexPathList(this, dexFiles);
+        this.sharedLibraryLoaders = null;
+        this.pathList = new DexPathList(this, dexFiles, librarySearchPath);
     }
 
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
+        // First, check whether the class is present in our shared libraries.
+        if (sharedLibraryLoaders != null) {
+            for (ClassLoader loader : sharedLibraryLoaders) {
+                try {
+                    return loader.loadClass(name);
+                } catch (ClassNotFoundException ignored) {
+                }
+            }
+        }
+        // Check whether the class in question is present in the dexPath that
+        // this classloader operates on.
         List<Throwable> suppressedExceptions = new ArrayList<Throwable>();
         Class c = pathList.findClass(name, suppressedExceptions);
         if (c == null) {
@@ -135,20 +275,68 @@ public class BaseDexClassLoader extends ClassLoader {
     }
 
     /**
+     * Adds a new dex path to path list.
+     *
+     * @param dexPath dex path to add to path list
+     *
      * @hide
      */
     public void addDexPath(String dexPath) {
+        addDexPath(dexPath, false /*isTrusted*/);
+    }
+
+    /**
+     * @hide
+     */
+    public void addDexPath(String dexPath, boolean isTrusted) {
         pathList.addDexPath(dexPath, null /*optimizedDirectory*/);
+    }
+
+    /**
+     * Adds additional native paths for consideration in subsequent calls to
+     * {@link #findLibrary(String)}.
+     *
+     * @param libPaths collection of paths to be added to path list
+     *
+     * @hide
+     */
+    public void addNativePath(Collection<String> libPaths) {
+        pathList.addNativePath(libPaths);
     }
 
     @Override
     protected URL findResource(String name) {
+        if (sharedLibraryLoaders != null) {
+            for (ClassLoader loader : sharedLibraryLoaders) {
+                URL url = loader.getResource(name);
+                if (url != null) {
+                    return url;
+                }
+            }
+        }
         return pathList.findResource(name);
     }
 
     @Override
     protected Enumeration<URL> findResources(String name) {
-        return pathList.findResources(name);
+        Enumeration<URL> myResources = pathList.findResources(name);
+        if (sharedLibraryLoaders == null) {
+          return myResources;
+        }
+
+        Enumeration<URL>[] tmp =
+            (Enumeration<URL>[]) new Enumeration<?>[sharedLibraryLoaders.length + 1];
+        // This will add duplicate resources if a shared library is loaded twice, but that's ok
+        // as we don't guarantee uniqueness.
+        for (int i = 0; i < sharedLibraryLoaders.length; i++) {
+            try {
+                tmp[i] = sharedLibraryLoaders[i].getResources(name);
+            } catch (IOException e) {
+                // Ignore.
+            }
+        }
+        tmp[sharedLibraryLoaders.length] = myResources;
+        return new CompoundEnumeration<>(tmp);
     }
 
     @Override
@@ -164,7 +352,7 @@ public class BaseDexClassLoader extends ClassLoader {
      * provide it, in order to make all those hopeful callers of
      * {@code myClass.getPackage().getName()} happy. Thus we construct
      * a {@code Package} object the first time it is being requested
-     * and fill most of the fields with dummy values. The {@code
+     * and fill most of the fields with fake values. The {@code
      * Package} object is then put into the {@code ClassLoader}'s
      * package cache, so we see the same one next time. We don't
      * create {@code Package} objects for {@code null} arguments or
@@ -199,6 +387,11 @@ public class BaseDexClassLoader extends ClassLoader {
     }
 
     /**
+     * Returns colon-separated set of directories where libraries should be
+     * searched for first, before the standard set of directories.
+     *
+     * @return colon-separated set of search directories
+     *
      * @hide
      */
     public String getLdLibraryPath() {
@@ -222,7 +415,7 @@ public class BaseDexClassLoader extends ClassLoader {
      * Once set, all new instances of BaseDexClassLoader will report upon
      * constructions the loaded dex files.
      *
-     * @param newReporter the new Reporter. Setting null will cancel reporting.
+     * @param newReporter the new Reporter. Setting {@code null} will cancel reporting.
      * @hide
      */
     public static void setReporter(Reporter newReporter) {
@@ -237,22 +430,24 @@ public class BaseDexClassLoader extends ClassLoader {
     }
 
     /**
+     * Reports the construction of a {@link BaseDexClassLoader} and provides opaque
+     * information about the class loader chain.
+     *
      * @hide
      */
     public interface Reporter {
         /**
-         * Reports the construction of a BaseDexClassLoader and provides information about the
-         * class loader chain.
-         * Note that this only reports if all class loader in the chain are BaseDexClassLoader.
+         * Reports the construction of a BaseDexClassLoader and provides opaque information about
+         * the class loader chain. For example, if the childmost ClassLoader in the chain:
+         * {@quote BaseDexClassLoader { foo.dex } -> BaseDexClassLoader { base.apk }
+         *    -> BootClassLoader } was just initialized then the load of {@code "foo.dex"} would be
+         * reported with a classLoaderContext of {@code "PCL[];PCL[base.apk]"}.
          *
-         * @param classLoadersChain the chain of class loaders used during the construction of the
-         *     class loader. The first element is the BaseDexClassLoader being constructed,
-         *     the second element is its parent, and so on.
-         * @param classPaths the class paths of the class loaders present in
-         *     {@param classLoadersChain}. The first element corresponds to the first class
-         *     loader and so on. A classpath is represented as a list of dex files separated by
-         *     {@code File.pathSeparator}.
+         * @param contextsMap A map from dex file paths to the class loader context used to load
+         *     each dex file.
+         *
+         * @hide
          */
-        void report(List<BaseDexClassLoader> classLoadersChain, List<String> classPaths);
+        void report(Map<String, String> contextsMap);
     }
 }

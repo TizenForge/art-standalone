@@ -1,6 +1,6 @@
 /* GENERATED SOURCE. DO NOT MODIFY. */
 // © 2016 and later: Unicode, Inc. and others.
-// License & terms of use: http://www.unicode.org/copyright.html#License
+// License & terms of use: http://www.unicode.org/copyright.html
 /*
  *******************************************************************************
  * Copyright (C) 1996-2011, International Business Machines Corporation and    *
@@ -1493,6 +1493,7 @@ public class CalendarAstronomer {
      *
      * @see CalendarAstronomer.Equatorial
      * @see CalendarAstronomer.Horizon
+     * @hide Only a subset of ICU is exposed in Android
      * @hide draft / provisional / internal are hidden on Android
      */
     public static final class Ecliptic {
@@ -1553,6 +1554,7 @@ public class CalendarAstronomer {
      *
      * @see CalendarAstronomer.Ecliptic
      * @see CalendarAstronomer.Horizon
+     * @hide Only a subset of ICU is exposed in Android
      * @hide draft / provisional / internal are hidden on Android
      */
     public static final class Equatorial {
@@ -1620,6 +1622,7 @@ public class CalendarAstronomer {
      *
      * @see CalendarAstronomer.Ecliptic
      * @see CalendarAstronomer.Equatorial
+     * @hide Only a subset of ICU is exposed in Android
      * @hide draft / provisional / internal are hidden on Android
      */
     public static final class Horizon {

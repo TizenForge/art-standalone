@@ -1221,8 +1221,10 @@ class ClinitImageUpdate {
         }
       } else {
         // Check whether it is initialized and has a clinit. They must be kept, too.
-        if (klass->IsInitialized() && klass->FindClassInitializer(
-            Runtime::Current()->GetClassLinker()->GetImagePointerSize()) != nullptr) {
+        // The clinit of a kept class can also write the static fields of a class without a clinit.
+        if (klass->IsInitialized() && (klass->FindClassInitializer(
+            Runtime::Current()->GetClassLinker()->GetImagePointerSize()) != nullptr ||
+            HasNonFinalStaticField(klass))) {
           data_->image_classes_.push_back(hs_.NewHandle(klass));
         }
       }
@@ -1230,6 +1232,16 @@ class ClinitImageUpdate {
     }
 
    private:
+    static bool HasNonFinalStaticField(ObjPtr<mirror::Class> klass)
+        REQUIRES_SHARED(Locks::mutator_lock_) {
+      for (ArtField& field : klass->GetSFields()) {
+        if (!field.IsFinal()) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     ClinitImageUpdate* const data_;
     VariableSizedHandleScope& hs_;
   };

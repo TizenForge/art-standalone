@@ -26,7 +26,7 @@
 
 package java.util.regex;
 
-import libcore.util.NativeAllocationRegistry;
+import com.android.icu.util.regex.MatcherNative;
 
 /**
  * An engine that performs match operations on a {@link java.lang.CharSequence
@@ -110,18 +110,9 @@ public final class Matcher implements MatchResult {
     private Pattern pattern;
 
     /**
-     * The address of the native peer.
-     * Uses of this must be manually synchronized to avoid native crashes.
+     * The native peer. Uses of this must be manually synchronized to avoid native crashes.
      */
-    private long address;
-
-    /**
-     * If non-null, a Runnable that can be used to explicitly deallocate address.
-     */
-    private Runnable nativeFinalizer;
-
-    private static final NativeAllocationRegistry registry = new NativeAllocationRegistry(
-            Matcher.class.getClassLoader(), getNativeFinalizer(), nativeSize());
+    private MatcherNative nativeMatcher;
 
     /**
      * Holds the original CharSequence for {@link #reset} only. Any reference to the content after
@@ -203,6 +194,18 @@ public final class Matcher implements MatchResult {
     }
 
     /**
+     * Frees the native peer before the GC does. The caller must not use this matcher again.
+     */
+    void release() {
+        synchronized (this) {
+            if (nativeMatcher != null) {
+                nativeMatcher.release();
+                nativeMatcher = null;
+            }
+        }
+    }
+
+    /**
       * Changes the <tt>Pattern</tt> that this <tt>Matcher</tt> uses to
       * find matches with.
       *
@@ -226,13 +229,11 @@ public final class Matcher implements MatchResult {
         this.pattern = newPattern;
 
         synchronized (this) {
-            if (nativeFinalizer != null) {
-                nativeFinalizer.run();
-                address = 0; // In case openImpl throws.
-                nativeFinalizer = null;
+            MatcherNative oldMatcher = nativeMatcher;
+            nativeMatcher = MatcherNative.create(pattern.nativePattern); // Can throw.
+            if (oldMatcher != null) {
+                oldMatcher.release();
             }
-            address = openImpl(pattern.address);
-            nativeFinalizer = registry.registerNativeAllocation(this, address);
         }
 
         if (input != null) {
@@ -283,6 +284,9 @@ public final class Matcher implements MatchResult {
      */
     public int end(int group) {
         ensureMatch();
+        if (group < 0 || group >= matchOffsets.length / 2) {
+            throw new IndexOutOfBoundsException("No group " + group);
+        }
         return matchOffsets[(group * 2) + 1];
     }
 
@@ -309,7 +313,7 @@ public final class Matcher implements MatchResult {
      */
     public int end(String name) {
         ensureMatch();
-        return matchOffsets[getMatchedGroupIndex(pattern.address, name) * 2 + 1];
+        return matchOffsets[getMatchedGroupIndex(name) * 2 + 1];
     }
 
 
@@ -373,6 +377,9 @@ public final class Matcher implements MatchResult {
      */
     public String group(int group) {
         ensureMatch();
+        if (group < 0 || group >= matchOffsets.length / 2) {
+            throw new IndexOutOfBoundsException("No group " + group);
+        }
         int from = matchOffsets[group * 2];
         int to = matchOffsets[(group * 2) + 1];
         if (from == -1 || to == -1) {
@@ -411,7 +418,7 @@ public final class Matcher implements MatchResult {
      */
     public String group(String name) {
         ensureMatch();
-        int group = getMatchedGroupIndex(pattern.address, name);
+        int group = getMatchedGroupIndex(name);
         int from = matchOffsets[group * 2];
         int to = matchOffsets[(group * 2) + 1];
         if (from == -1 || to == -1) {
@@ -435,7 +442,7 @@ public final class Matcher implements MatchResult {
      */
     public int groupCount() {
         synchronized (this) {
-            return groupCountImpl(address);
+            return nativeMatcher.groupCount();
         }
     }
 
@@ -450,7 +457,7 @@ public final class Matcher implements MatchResult {
      */
     public boolean matches() {
         synchronized (this) {
-            matchFound = matchesImpl(address, matchOffsets);
+            matchFound = nativeMatcher.matches(matchOffsets);
         }
         return matchFound;
     }
@@ -472,7 +479,7 @@ public final class Matcher implements MatchResult {
      */
     public boolean find() {
         synchronized (this) {
-            matchFound = findNextImpl(address, matchOffsets);
+            matchFound = nativeMatcher.findNext(matchOffsets);
         }
         return matchFound;
     }
@@ -502,7 +509,7 @@ public final class Matcher implements MatchResult {
         }
 
         synchronized (this) {
-            matchFound = findImpl(address, start, matchOffsets);
+            matchFound = nativeMatcher.find(start, matchOffsets);
         }
         return matchFound;
     }
@@ -523,7 +530,7 @@ public final class Matcher implements MatchResult {
      */
     public boolean lookingAt() {
         synchronized (this) {
-            matchFound = lookingAtImpl(address, matchOffsets);
+            matchFound = nativeMatcher.lookingAt(matchOffsets);
         }
         return matchFound;
     }
@@ -663,16 +670,20 @@ public final class Matcher implements MatchResult {
                 escape = true;
             } else if (c == '$' && !escape) {
                 dollar = true;
-            } else if (c >= '0' && c <= '9' && dollar) {
-                buffer.append(group(c - '0'));
+            } else if (c >= '0' && c <= '9' && dollar && !escapeNamedGroup) {
+                String groupValue = group(c - '0');
+                if (groupValue != null) {
+                    buffer.append(groupValue);
+                }
                 dollar = false;
             } else if (c == '{' && dollar) {
                 escapeNamedGroup = true;
                 escapeNamedGroupStart = i;
             } else if (c == '}' && dollar && escapeNamedGroup) {
-                String namedGroupName =
-                    s.substring(escapeNamedGroupStart + 1, i);
-                buffer.append(group(namedGroupName));
+                String groupValue = group(s.substring(escapeNamedGroupStart + 1, i));
+                if (groupValue != null) {
+                    buffer.append(groupValue);
+                }
                 dollar = false;
                 escapeNamedGroup = false;
             } else if (c != '}' && dollar && escapeNamedGroup) {
@@ -685,12 +696,16 @@ public final class Matcher implements MatchResult {
             }
         }
 
-        if (escapeNamedGroup) {
-            throw new IllegalArgumentException("Missing ending brace '}' from replacement string");
+        if (escape) {
+            throw new IllegalArgumentException("character to be escaped is missing");
         }
 
-        if (escape) {
-            throw new ArrayIndexOutOfBoundsException(s.length());
+        if (dollar && !escapeNamedGroup) {
+            throw new IllegalArgumentException("Illegal group reference: group index is missing");
+        }
+
+        if (escapeNamedGroup) {
+            throw new IllegalArgumentException("Missing ending brace '}' from replacement string");
         }
     }
 
@@ -793,6 +808,9 @@ public final class Matcher implements MatchResult {
      *          subsequences as needed
      */
     public String replaceFirst(String replacement) {
+        if (replacement == null) {
+            throw new NullPointerException("replacement");
+        }
         reset();
         StringBuffer buffer = new StringBuffer(input.length());
         if (find()) {
@@ -906,7 +924,7 @@ public final class Matcher implements MatchResult {
     public Matcher useTransparentBounds(boolean value) {
         synchronized (this) {
             transparentBounds = value;
-            useTransparentBoundsImpl(address, value);
+            nativeMatcher.useTransparentBounds(value);
         }
         return this;
     }
@@ -955,7 +973,7 @@ public final class Matcher implements MatchResult {
     public Matcher useAnchoringBounds(boolean value) {
         synchronized (this) {
             anchoringBounds = value;
-            useAnchoringBoundsImpl(address, value);
+            nativeMatcher.useAnchoringBounds(value);
         }
         return this;
     }
@@ -995,7 +1013,7 @@ public final class Matcher implements MatchResult {
      */
     public boolean hitEnd() {
         synchronized (this) {
-            return hitEndImpl(address);
+            return nativeMatcher.hitEnd();
         }
     }
 
@@ -1016,7 +1034,7 @@ public final class Matcher implements MatchResult {
      */
     public boolean requireEnd() {
         synchronized (this) {
-            return requireEndImpl(address);
+            return nativeMatcher.requireEnd();
         }
     }
 
@@ -1091,9 +1109,9 @@ public final class Matcher implements MatchResult {
 
     private void resetForInput() {
         synchronized (this) {
-            setInputImpl(address, input, regionStart, regionEnd);
-            useAnchoringBoundsImpl(address, anchoringBounds);
-            useTransparentBoundsImpl(address, transparentBounds);
+            nativeMatcher.setInput(input, regionStart, regionEnd);
+            nativeMatcher.useAnchoringBounds(anchoringBounds);
+            nativeMatcher.useTransparentBounds(transparentBounds);
         }
     }
 
@@ -1149,6 +1167,9 @@ public final class Matcher implements MatchResult {
      */
     public int start(int group) throws IllegalStateException {
         ensureMatch();
+        if (group < 0 || group >= matchOffsets.length / 2) {
+            throw new IndexOutOfBoundsException("No group " + group);
+        }
         return matchOffsets[group * 2];
     }
 
@@ -1176,32 +1197,17 @@ public final class Matcher implements MatchResult {
      */
     public int start(String name) {
         ensureMatch();
-        return matchOffsets[getMatchedGroupIndex(pattern.address, name) * 2];
+        return matchOffsets[getMatchedGroupIndex(name) * 2];
     }
 
-    private static int getMatchedGroupIndex(long patternAddr, String name) {
-        int result = getMatchedGroupIndex0(patternAddr, name);
+    private int getMatchedGroupIndex(String name) {
+        int result = nativeMatcher.getMatchedGroupIndex(name);
         if (result < 0) {
             throw new IllegalArgumentException("No capturing group in the pattern " +
                                                "with the name " + name);
         }
         return result;
     }
-
-    private static native int getMatchedGroupIndex0(long patternAddr, String name);
-    private static native boolean findImpl(long addr, int startIndex, int[] offsets);
-    private static native boolean findNextImpl(long addr, int[] offsets);
-    private static native long getNativeFinalizer();
-    private static native int groupCountImpl(long addr);
-    private static native boolean hitEndImpl(long addr);
-    private static native boolean lookingAtImpl(long addr, int[] offsets);
-    private static native boolean matchesImpl(long addr, int[] offsets);
-    private static native int nativeSize();
-    private static native long openImpl(long patternAddr);
-    private static native boolean requireEndImpl(long addr);
-    private static native void setInputImpl(long addr, String s, int start, int end);
-    private static native void useAnchoringBoundsImpl(long addr, boolean value);
-    private static native void useTransparentBoundsImpl(long addr, boolean value);
 
     /**
      * A trivial match result implementation that's based on an array of integers

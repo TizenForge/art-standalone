@@ -1342,7 +1342,6 @@ void CodeGeneratorX86_64::GenerateFrameEntry() {
   __ Bind(&frame_entry_label_);
   bool skip_overflow_check = IsLeafMethod()
       && !FrameNeedsStackCheck(GetFrameSize(), InstructionSet::kX86_64);
-  DCHECK(GetCompilerOptions().GetImplicitStackOverflowChecks());
 
   if (GetCompilerOptions().CountHotnessInCompiledCode()) {
     __ addw(Address(CpuRegister(kMethodRegisterArgument),
@@ -1350,7 +1349,15 @@ void CodeGeneratorX86_64::GenerateFrameEntry() {
             Immediate(1));
   }
 
-  if (!skip_overflow_check) {
+  if (!skip_overflow_check && !GetCompilerOptions().GetImplicitStackOverflowChecks()) {
+    NearLabel enough_stack;
+    __ gs()->cmpq(CpuRegister(RSP),
+                  Address::Absolute(Thread::StackEndOffset<kX86_64PointerSize>(), /* no_rip= */ true));
+    __ j(kAboveEqual, &enough_stack);
+    // The frame does not exist yet, so the entrypoint throws from the caller.
+    __ gs()->jmp(Address::Absolute(GetThreadOffset<kX86_64PointerSize>(kQuickThrowStackOverflow), /* no_rip= */ true));
+    __ Bind(&enough_stack);
+  } else if (!skip_overflow_check) {
     size_t reserved_bytes = GetStackOverflowReservedBytes(InstructionSet::kX86_64);
     __ testq(CpuRegister(RAX), Address(CpuRegister(RSP), -static_cast<int32_t>(reserved_bytes)));
     RecordPcInfo(nullptr, 0);

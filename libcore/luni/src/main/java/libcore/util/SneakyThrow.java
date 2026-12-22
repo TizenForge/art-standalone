@@ -16,17 +16,29 @@
 
 package libcore.util;
 
+
+
 /**
  * Provides a hacky method that always throws {@code t} even if {@code t} is a checked exception.
  * and is not declared to be thrown.
  *
  * See
  * http://www.mail-archive.com/javaposse@googlegroups.com/msg05984.html
+ *
+ * @hide
  */
 public class SneakyThrow {
+
+    private SneakyThrow() {
+    }
+
     /**
      * A hacky method that always throws {@code t} even if {@code t} is a checked exception,
      * and is not declared to be thrown.
+     *
+     * @param t throwable to throw
+     *
+     * @hide
      */
     public static void sneakyThrow(Throwable t) {
         SneakyThrow.<RuntimeException>sneakyThrow_(t);
@@ -36,4 +48,3 @@ public class SneakyThrow {
        throw (T) t;
     }
 }
-

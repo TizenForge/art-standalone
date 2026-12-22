@@ -68,6 +68,7 @@ jclass JniConstants::structTimespecClass;
 jclass JniConstants::structUcredClass;
 jclass JniConstants::structUtsnameClass;
 jclass JniConstants::unixSocketAddressClass;
+jclass JniConstants::vmSocketAddressClass;
 jclass JniConstants::zipEntryClass;
 
 static jclass findClass(JNIEnv* env, const char* name) {
@@ -97,7 +98,7 @@ void JniConstants::init(JNIEnv* env) {
     booleanClass = findClass(env, "java/lang/Boolean");
     byteArrayClass = findClass(env, "[B");
     calendarClass = findClass(env, "java/util/Calendar");
-    charsetICUClass = findClass(env, "java/nio/charset/CharsetICU");
+    charsetICUClass = findClass(env, "com/android/icu/charset/CharsetICU");
     doubleClass = findClass(env, "java/lang/Double");
     errnoExceptionClass = findClass(env, "android/system/ErrnoException");
     fileDescriptorClass = findClass(env, "java/io/FileDescriptor");
@@ -134,6 +135,7 @@ void JniConstants::init(JNIEnv* env) {
     structUcredClass = findClass(env, "android/system/StructUcred");
     structUtsnameClass = findClass(env, "android/system/StructUtsname");
     unixSocketAddressClass = findClass(env, "android/system/UnixSocketAddress");
+    vmSocketAddressClass = findClass(env, "android/system/VmSocketAddress");
     zipEntryClass = findClass(env, "java/util/zip/ZipEntry");
 
     g_constants_initialized = true;

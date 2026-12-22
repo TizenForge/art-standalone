@@ -50,7 +50,6 @@ import org.bouncycastle.asn1.misc.NetscapeRevocationURL;
 import org.bouncycastle.asn1.misc.VerisignCzagExtension;
 import org.bouncycastle.asn1.util.ASN1Dump;
 import org.bouncycastle.asn1.x500.X500Name;
-import org.bouncycastle.asn1.x500.style.RFC4519Style;
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.Extension;
@@ -64,6 +63,7 @@ import org.bouncycastle.jcajce.io.OutputStreamFactory;
 import org.bouncycastle.jcajce.util.JcaJceHelper;
 import org.bouncycastle.jce.X509Principal;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.util.Arrays;
 import org.bouncycastle.util.Exceptions;
 import org.bouncycastle.util.Integers;
@@ -447,13 +447,70 @@ abstract class X509CertificateImpl
 
     public PublicKey getPublicKey()
     {
+        // ATL-changed: return a generic key for a key that no provider can read, as Conscrypt does
+        SubjectPublicKeyInfo info = c.getSubjectPublicKeyInfo();
         try
         {
-            return BouncyCastleProvider.getPublicKey(c.getSubjectPublicKeyInfo());
+            PublicKey key = BouncyCastleProvider.getPublicKey(info);
+            if (key != null)
+            {
+                return key;
+            }
+        }
+        catch (IOException e)
+        {
+        }
+        catch (IllegalArgumentException e)
+        {
+        }
+        try
+        {
+            return new OpaquePublicKey(info);
         }
         catch (IOException e)
         {
             throw Exceptions.illegalStateException("failed to recover public key: " + e.getMessage(), e);
+        }
+    }
+
+    private static class OpaquePublicKey
+        implements PublicKey
+    {
+        private final String algorithm;
+        private final byte[] encoded;
+
+        OpaquePublicKey(SubjectPublicKeyInfo info)
+            throws IOException
+        {
+            algorithm = info.getAlgorithm().getAlgorithm().getId();
+            encoded = info.getEncoded();
+        }
+
+        public String getAlgorithm()
+        {
+            return algorithm;
+        }
+
+        public String getFormat()
+        {
+            return "X.509";
+        }
+
+        public byte[] getEncoded()
+        {
+            return Arrays.clone(encoded);
+        }
+
+        public boolean equals(Object o)
+        {
+            return o instanceof OpaquePublicKey
+                && algorithm.equals(((OpaquePublicKey)o).algorithm)
+                && Arrays.areEqual(encoded, ((OpaquePublicKey)o).encoded);
+        }
+
+        public int hashCode()
+        {
+            return Arrays.hashCode(encoded);
         }
     }
 
@@ -729,7 +786,7 @@ abstract class X509CertificateImpl
                     try
                     {
                         checkSignature((PublicKey)keys.get(i), signature,
-                            c.getSignatureAlgorithm().getParameters(), this.getSignature());
+                            c.getSignatureAlgorithm().getParameters(), getOctetSignature());
                         return;     // found the match!
                     }
                     catch (InvalidKeyException e)
@@ -743,8 +800,21 @@ abstract class X509CertificateImpl
             else
             {
                 checkSignature(key, signature,
-                    c.getSignatureAlgorithm().getParameters(), this.getSignature());
+                    c.getSignatureAlgorithm().getParameters(), getOctetSignature());
             }
+        }
+    }
+
+    // The JDK path validator handles only checked exceptions.
+    private byte[] getOctetSignature() throws SignatureException
+    {
+        try
+        {
+            return this.getSignature();
+        }
+        catch (IllegalStateException e)
+        {
+            throw new SignatureException("malformed signature: " + e.getMessage());
         }
     }
 
@@ -853,7 +923,8 @@ abstract class X509CertificateImpl
                     list.add(genName.getEncoded());
                     break;
                 case GeneralName.directoryName:
-                    list.add(X500Name.getInstance(RFC4519Style.INSTANCE, genName.getName()).toString());
+                    // ATL-changed: the API requires RFC 2253, which has the keywords in upper case
+                    list.add(new X500Principal(genName.getName().toASN1Primitive().getEncoded()).getName());
                     break;
                 case GeneralName.dNSName:
                 case GeneralName.rfc822Name:

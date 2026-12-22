@@ -123,6 +123,8 @@ endef
 libart_defaults_arm_SRCS     =  \
         interpreter/mterp/mterp.cc \
         arch/arm/context_arm.cc \
+        arch/arm/eabi_arm.cc \
+        arch/arm/eabi_entrypoints_arm.S \
         arch/arm/entrypoints_init_arm.cc \
         arch/arm/instruction_set_features_assembly_tests.S \
         arch/arm/jni_entrypoints_arm.S \

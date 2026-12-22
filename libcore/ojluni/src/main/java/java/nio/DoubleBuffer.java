@@ -689,7 +689,7 @@ public abstract class DoubleBuffer
         for (int i = this.position(), j = that.position(); i < n; i++, j++) {
             // Android-changed: Call through to Double.compare() instead of
             // duplicating code pointlessly.
-            int cmp = Double.compare(this.get(i), that.get(j));
+            int cmp = compare(this.get(i), that.get(j));
             if (cmp != 0)
                 return cmp;
         }

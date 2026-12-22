@@ -15,6 +15,7 @@
  */
 package com.squareup.okhttp.internal;
 
+
 public final class Version {
   public static String userAgent() {
     String agent = System.getProperty("http.agent");

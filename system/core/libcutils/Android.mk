@@ -73,7 +73,8 @@ endif
 include $(CLEAR_VARS)
 LOCAL_MODULE := libcutils
 LOCAL_SRC_FILES := $(commonSources) $(commonHostSources) dlmalloc_stubs.c
-LOCAL_SHARED_LIBRARIES := libutils liblog
+LOCAL_SHARED_LIBRARIES := liblog
+LOCAL_C_INCLUDES := system/core/libutils/include
 ifneq ($(HOST_OS),windows)
 LOCAL_CFLAGS += 
 endif

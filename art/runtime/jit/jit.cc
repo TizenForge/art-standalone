@@ -17,6 +17,7 @@
 #include "jit.h"
 
 #include <dlfcn.h>
+#include <sys/resource.h>
 
 #include "art_method-inl.h"
 #include "base/enums.h"
@@ -701,7 +702,17 @@ void Jit::CreateThreadPool() {
   constexpr bool kJitPoolNeedsPeers = true;
   thread_pool_.reset(new ThreadPool("Jit thread pool", 1, kJitPoolNeedsPeers));
 
-  thread_pool_->SetPthreadPriority(options_->GetThreadPoolPthreadPriority());
+  // SetPthreadPriority() does nothing with glibc, so the only worker sets its own nice value there.
+  const int priority = options_->GetThreadPoolPthreadPriority();
+#if defined(__GLIBC__)
+  thread_pool_->AddTask(Thread::Current(), new FunctionTask([priority](Thread*) {
+    if (setpriority(PRIO_PROCESS, 0, priority) != 0) {
+      PLOG(WARNING) << "Failed to set the priority of the JIT thread to " << priority;
+    }
+  }));
+#else
+  thread_pool_->SetPthreadPriority(priority);
+#endif
   Start();
 
   // If we're not using the default boot image location, request a JIT task to

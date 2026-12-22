@@ -1,9 +1,16 @@
+<img src="icon.svg" alt="" width="96" height="96">
+
+# art-standalone
+
+This is the TizenForge fork of [art_standalone](https://gitlab.com/android_translation_layer/art_standalone), with changes since 2026. It is the ART runtime of the [Android Translation Layer for Tizen](https://github.com/TizenForge/android-translation-layer), which runs Android TV apps on Samsung TVs. The fork brings the core library closer to Android 12. It uses the class loaders, the time zone classes and the ICU and regex bridges of Android 12. It updates ICU4J and okhttp to Android 12, and it adds Conscrypt of Android 12 as the TLS provider. It also builds the JVMTI plugin. The sections below are the README of upstream.
+
+> Most of the TizenForge changes in this fork were written with AI tools.
+
 ### dependencies
 
 debian based distros:
 `sudo apt install default-jdk python-is-python3 meson libegl-dev pkg-config libbsd-dev libunwind-dev libelf-dev valgrind libicu-dev libssl-dev libexpat1-dev zip liblz4-dev liblzma-dev libcap-dev`
-The libwolfssl needs to be installed from source with the --enable-jni configuration, because this option is disabled in debian package. A known working configuration for libwolfssl is:
-`./configure --enable-shared --disable-opensslall --disable-opensslextra --enable-aescbc-length-checks --enable-curve25519 --enable-ed25519 --enable-ed25519-stream --enable-oldtls --enable-base64encode --enable-tlsx --enable-scrypt --disable-examples --enable-crl --with-rsa --enable-certs --enable-session-certs --enable-encrypted-keys --enable-cert-gen --enable-cert-ext --enable-clr-monitor --enable-jni`
+The build also needs a folder with `include/`, `libssl.a` and `libcrypto.a` of the BoringSSL of Android 12. Give it to `make` with `BORINGSSL=[folder]`.
 
 ### compile
 
@@ -25,6 +32,10 @@ While not technically part of art, because of using the same build system and de
 the same libraries, we also have `libandroidfw` and `adbd` in this repo. `libandroidfw` is built
 and installed by default, while `adbd` can be built with `make adbd` and installed with `make install_adbd`.
 
+### tests and audit
+
+`tests/run.sh` runs a test class on an installed build. [docs/audit.md](docs/audit.md) has the results of the audit for Tizen TVs and the experiments that still need a TV.
+
 ### history
 
 This was created by frankenstaining art (and dependencies) onto the dalvik branch. Most shoehorned stuff was taken from the `android-6.0.1_r46` tag.  
@@ -34,7 +45,7 @@ There are also many patches that were not part of the dalvik branch, making this
 
 Only self-hosted builds are supported (though the build system wasn't completely cleaned of target rules).
 
-UPDATE: `bionic_translation` is now a separate repo; `meson install` it before building this (TODO: make `libdl_bio` an optional dependency)  
+UPDATE: `bionic-translation` is now a separate repo; `meson install` it before building this (TODO: make `libdl_bio` an optional dependency)  
 
 NOTE: most of the .git folders that should be present in the subdirs were removed in order to make this repository several gigabytes leaner that it would be with them included.  
 also, it really fucks with git if you leave them in  
@@ -51,3 +62,9 @@ which says to "contact these professors \[names, not contact information\] for s
 If art continues to only see a release every year even with "project mainline", keeping up with it might actually
 be less work than implementing and keeping up with changes to the dex format, not speaking about the likely
 performance penalty considering art's maturity.
+
+## License
+
+Each file keeps the license of upstream. Most of the code has the Apache License 2.0, and the `NOTICE` and `MODULE_LICENSE_*` files of a folder name the license of that folder. A change of this fork has the license of the file that it changes.
+
+TizenForge is an independent project. Samsung, Google and The Linux Foundation do not make, approve or support it. Samsung is a trademark of Samsung Electronics Co., Ltd. Tizen is a trademark of The Linux Foundation. Android and Google Play are trademarks of Google LLC. Other names are trademarks of their owners.

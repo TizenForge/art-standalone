@@ -21,12 +21,33 @@
 #include <sys/sendfile.h>
 #include <sys/statvfs.h>
 
+#include <arpa/inet.h>
 #include <netdb.h>
+#include <stdio.h>
 #if defined(__BIONIC__)
 extern "C" int android_getaddrinfofornet(const char*, const char*, const struct addrinfo*, unsigned, unsigned, struct addrinfo**);
 #else
+// bionic reads the parts of an IPv4 address as decimal numbers and refuses the other formats of inet_aton.
 static inline int android_getaddrinfofornet(const char* hostname, const char* servname,
     const struct addrinfo* hints, unsigned /*netid*/, unsigned /*mark*/, struct addrinfo** res) {
+  char dotted[INET_ADDRSTRLEN];
+  in_addr address;
+  if (hostname != nullptr && inet_aton(hostname, &address) != 0) {
+    unsigned part[4] = {0, 0, 0, 0};
+    const char* p = hostname;
+    for (int i = 0; i < 4; ++i) {
+      const char* start = p;
+      for (; *p >= '0' && *p <= '9' && part[i] <= 255; ++p) {
+        part[i] = part[i] * 10 + (*p - '0');
+      }
+      if (p == start || part[i] > 255 || *p != (i < 3 ? '.' : '\0')) {
+        return hints != nullptr && (hints->ai_flags & AI_NUMERICHOST) != 0 ? EAI_NONAME : EAI_NODATA;
+      }
+      ++p;
+    }
+    snprintf(dotted, sizeof(dotted), "%u.%u.%u.%u", part[0], part[1], part[2], part[3]);
+    hostname = dotted;
+  }
   return getaddrinfo(hostname, servname, hints, res);
 }
 #endif

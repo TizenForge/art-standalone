@@ -1,6 +1,6 @@
 /* GENERATED SOURCE. DO NOT MODIFY. */
 // © 2016 and later: Unicode, Inc. and others.
-// License & terms of use: http://www.unicode.org/copyright.html#License
+// License & terms of use: http://www.unicode.org/copyright.html
 /*
  *******************************************************************************
  * Copyright (C) 1996-2016, International Business Machines Corporation and
@@ -924,7 +924,7 @@ public class SimpleDateFormat extends DateFormat {
     private volatile TimeZoneFormat tzFormat;
 
     /**
-     * BreakIterator to use for capitalization
+     * BreakIterator to use for capitalization (will be cloned for actual use)
      */
     private transient BreakIterator capitalizationBrkIter = null;
 
@@ -937,6 +937,11 @@ public class SimpleDateFormat extends DateFormat {
      * DateFormat pattern contains the second field.
      */
     private transient boolean hasSecond;
+
+    /**
+     * DateFormat pattern contains the Han year character \u5E74=年, => non-numeric E Asian format.
+     */
+    private transient boolean hasHanYearChar;
 
     /*
      *  Capitalization setting, introduced in ICU 50
@@ -1110,15 +1115,20 @@ public class SimpleDateFormat extends DateFormat {
         }
         if (numberFormat == null) {
             NumberingSystem ns = NumberingSystem.getInstance(locale);
-            if (ns.isAlgorithmic()) {
+            String digitString = ns.getDescription();
+            // DateNumberFormat does not support non-BMP digits at this moment.
+            if (ns.isAlgorithmic() || digitString.length() != 10) {
                 numberFormat = NumberFormat.getInstance(locale);
             } else {
-                String digitString = ns.getDescription();
                 String nsName = ns.getName();
                 // Use a NumberFormat optimized for date formatting
                 numberFormat = new DateNumberFormat(locale, digitString, nsName);
             }
         }
+        if (numberFormat instanceof DecimalFormat) {
+            fixNumberFormatForDates(numberFormat);
+        }
+
         // Note: deferring calendar calculation until when we really need it.
         // Instead, we just record time of construction for backward compatibility.
         defaultCenturyBase = System.currentTimeMillis();
@@ -1126,11 +1136,20 @@ public class SimpleDateFormat extends DateFormat {
         setLocale(calendar.getLocale(ULocale.VALID_LOCALE ), calendar.getLocale(ULocale.ACTUAL_LOCALE));
         initLocalZeroPaddingNumberFormat();
 
+        parsePattern(); // Need this before initNumberFormatters(), to set hasHanYearChar
+
+        // Simple-minded hack to force Gannen year numbering for ja@calendar=japanese
+        // if format is non-numeric (includes 年) and overrides are not already specified.
+        // Now this does get updated if applyPattern subsequently changes the pattern type.
+        if (override == null && hasHanYearChar &&
+                calendar != null && calendar.getType().equals("japanese") &&
+                locale != null && locale.getLanguage().equals("ja")) {
+            override = "y=jpanyear";
+        }
+
         if (override != null) {
            initNumberFormatters(locale);
         }
-
-        parsePattern();
     }
 
     /**
@@ -1146,7 +1165,14 @@ public class SimpleDateFormat extends DateFormat {
             String digits = null;
             if (numberFormat instanceof DecimalFormat) {
                 DecimalFormatSymbols decsym = ((DecimalFormat) numberFormat).getDecimalFormatSymbols();
-                digits = new String(decsym.getDigits());
+                String[] strDigits = decsym.getDigitStringsLocal();
+                // Note: TimeZoneFormat#setGMTOffsetDigits() does not support string array,
+                // so we need to concatenate digits to make a single string.
+                StringBuilder digitsBuf = new StringBuilder();
+                for (String digit : strDigits) {
+                    digitsBuf.append(digit);
+                }
+                digits = digitsBuf.toString();
             } else if (numberFormat instanceof DateNumberFormat) {
                 digits = new String(((DateNumberFormat)numberFormat).getDigits());
             }
@@ -1312,6 +1338,11 @@ public class SimpleDateFormat extends DateFormat {
     @Override
     public StringBuffer format(Calendar cal, StringBuffer toAppendTo,
                                FieldPosition pos) {
+        return format(cal, toAppendTo, pos, null);
+    }
+
+    /** Internal formatting method that accepts an attributes list. */
+    StringBuffer format(Calendar cal, StringBuffer toAppendTo, FieldPosition pos, List<FieldPosition> attributes) {
         TimeZone backupTZ = null;
         if (cal != calendar && !cal.getType().equals(calendar.getType())) {
             // Different calendar type
@@ -1322,7 +1353,7 @@ public class SimpleDateFormat extends DateFormat {
             calendar.setTimeZone(cal.getTimeZone());
             cal = calendar;
         }
-        StringBuffer result = format(cal, getContext(DisplayContext.Type.CAPITALIZATION), toAppendTo, pos, null);
+        StringBuffer result = format(cal, getContext(DisplayContext.Type.CAPITALIZATION), toAppendTo, pos, attributes);
         if (backupTZ != null) {
             // Restore the original time zone
             calendar.setTimeZone(backupTZ);
@@ -1355,10 +1386,10 @@ public class SimpleDateFormat extends DateFormat {
                 }
                 if (useFastFormat) {
                     subFormat(toAppendTo, item.type, item.length, toAppendTo.length(),
-                              i, capitalizationContext, pos, cal);
+                              i, capitalizationContext, pos, item.type, cal);
                 } else {
                     toAppendTo.append(subFormat(item.type, item.length, toAppendTo.length(),
-                                                i, capitalizationContext, pos, cal));
+                                                i, capitalizationContext, pos, item.type, cal));
                 }
                 if (attributes != null) {
                     // Check the sub format length
@@ -1504,7 +1535,7 @@ public class SimpleDateFormat extends DateFormat {
         throws IllegalArgumentException
     {
         // Note: formatData is ignored
-        return subFormat(ch, count, beginOffset, 0, DisplayContext.CAPITALIZATION_NONE, pos, cal);
+        return subFormat(ch, count, beginOffset, 0, DisplayContext.CAPITALIZATION_NONE, pos, ch, cal);
     }
 
      /**
@@ -1512,17 +1543,17 @@ public class SimpleDateFormat extends DateFormat {
      * adds fieldNum and capitalizationContext parameters.
      *
      * @deprecated This API is ICU internal only.
-     * @hide original deprecated declaration
      * @hide draft / provisional / internal are hidden on Android
      */
     @Deprecated
     protected String subFormat(char ch, int count, int beginOffset,
                                int fieldNum, DisplayContext capitalizationContext,
                                FieldPosition pos,
+                               char patternCharToOutput,
                                Calendar cal)
     {
         StringBuffer buf = new StringBuffer();
-        subFormat(buf, ch, count, beginOffset, fieldNum, capitalizationContext, pos, cal);
+        subFormat(buf, ch, count, beginOffset, fieldNum, capitalizationContext, pos, patternCharToOutput, cal);
         return buf.toString();
     }
 
@@ -1536,7 +1567,6 @@ public class SimpleDateFormat extends DateFormat {
      * has to pass it in to us.
      *
      * @deprecated This API is ICU internal only.
- * @hide original deprecated declaration
  * @hide draft / provisional / internal are hidden on Android
      */
     @Deprecated
@@ -1545,6 +1575,7 @@ public class SimpleDateFormat extends DateFormat {
                              char ch, int count, int beginOffset,
                              int fieldNum, DisplayContext capitalizationContext,
                              FieldPosition pos,
+                             char patternCharToOutput,
                              Calendar cal) {
 
         final int maxIntCount = Integer.MAX_VALUE;
@@ -1891,7 +1922,7 @@ public class SimpleDateFormat extends DateFormat {
                 // 12 am is 12 midnight, and 12 pm is 12 noon.
                 value = cal.get(Calendar.AM_PM);
 
-                if (count == 3) {
+                if (count <= 3) {
                     toAppend = formatData.abbreviatedDayPeriods[value];
                 } else if (count == 4 || count > 5) {
                     toAppend = formatData.wideDayPeriods[value];
@@ -1903,7 +1934,10 @@ public class SimpleDateFormat extends DateFormat {
             if (toAppend == null) {
                 // Time isn't exactly midnight or noon (as displayed) or localized string doesn't
                 // exist for requested period. Fall back to am/pm instead.
-                subFormat(buf, 'a', count, beginOffset, fieldNum, capitalizationContext, pos, cal);
+                // We are passing a different patternCharToOutput because we want to add
+                // 'b' to field position. This makes this fallback stable when
+                // there is a data change on locales.
+                subFormat(buf, 'a', count, beginOffset, fieldNum, capitalizationContext, pos, 'b', cal);
             } else {
                 buf.append(toAppend);
             }
@@ -1918,8 +1952,11 @@ public class SimpleDateFormat extends DateFormat {
             if (ruleSet == null) {
                 // Data doesn't exist for the locale we're looking for.
                 // Fall back to am/pm.
-                subFormat(buf, 'a', count, beginOffset, fieldNum, capitalizationContext, pos, cal);
-                break;
+                // We are passing a different patternCharToOutput because we want to add
+                // 'B' to field position. This makes this fallback stable when
+                // there is a data change on locales.
+                subFormat(buf, 'a', count, beginOffset, fieldNum, capitalizationContext, pos, 'B', cal);
+                return;
             }
 
             // Get current display time.
@@ -1984,7 +2021,11 @@ public class SimpleDateFormat extends DateFormat {
             if (periodType == DayPeriodRules.DayPeriod.AM ||
                     periodType == DayPeriodRules.DayPeriod.PM ||
                     toAppend == null) {
-                subFormat(buf, 'a', count, beginOffset, fieldNum, capitalizationContext, pos, cal);
+                // We are passing a different patternCharToOutput because we want to add
+                // 'B' to field position. This makes this fallback stable when
+                // there is a data change on locales.
+                subFormat(buf, 'a', count, beginOffset, fieldNum, capitalizationContext, pos, 'B', cal);
+                return;
             }
             else {
                 buf.append(toAppend);
@@ -2014,7 +2055,8 @@ public class SimpleDateFormat extends DateFormat {
             break;
         } // switch (patternCharIndex)
 
-        if (fieldNum == 0 && capitalizationContext != null && UCharacter.isLowerCase(buf.codePointAt(bufstart))) {
+        if (fieldNum == 0 && capitalizationContext != null && buf.length() > bufstart &&
+                UCharacter.isLowerCase(buf.codePointAt(bufstart))) {
             boolean titlecase = false;
             switch (capitalizationContext) {
                 case CAPITALIZATION_FOR_BEGINNING_OF_SENTENCE:
@@ -2036,20 +2078,24 @@ public class SimpleDateFormat extends DateFormat {
                     // should only happen when deserializing, etc.
                     capitalizationBrkIter = BreakIterator.getSentenceInstance(locale);
                 }
+                // Note, the call to UCharacter.toTitleCase below is the only place that
+                // (the clone of) capitalizationBrkIter is actually used.
+                BreakIterator mutableCapitalizationBrkIter = (BreakIterator)capitalizationBrkIter.clone();
                 String firstField = buf.substring(bufstart); // bufstart or beginOffset, should be the same
-                String firstFieldTitleCase = UCharacter.toTitleCase(locale, firstField, capitalizationBrkIter,
+                String firstFieldTitleCase = UCharacter.toTitleCase(locale, firstField, mutableCapitalizationBrkIter,
                                                      UCharacter.TITLECASE_NO_LOWERCASE | UCharacter.TITLECASE_NO_BREAK_ADJUSTMENT);
                 buf.replace(bufstart, buf.length(), firstFieldTitleCase);
             }
         }
 
         // Set the FieldPosition (for the first occurrence only)
+        int outputCharIndex = getIndexFromChar(patternCharToOutput);
         if (pos.getBeginIndex() == pos.getEndIndex()) {
-            if (pos.getField() == PATTERN_INDEX_TO_DATE_FORMAT_FIELD[patternCharIndex]) {
+            if (pos.getField() == PATTERN_INDEX_TO_DATE_FORMAT_FIELD[outputCharIndex]) {
                 pos.setBeginIndex(beginOffset);
                 pos.setEndIndex(beginOffset + buf.length() - bufstart);
             } else if (pos.getFieldAttribute() ==
-                       PATTERN_INDEX_TO_DATE_FORMAT_ATTRIBUTE[patternCharIndex]) {
+                       PATTERN_INDEX_TO_DATE_FORMAT_ATTRIBUTE[outputCharIndex]) {
                 pos.setBeginIndex(beginOffset);
                 pos.setEndIndex(beginOffset + buf.length() - bufstart);
             }
@@ -2089,7 +2135,7 @@ public class SimpleDateFormat extends DateFormat {
     }
 
     private static ICUCache<String, Object[]> PARSED_PATTERN_CACHE =
-        new SimpleCache<String, Object[]>();
+        new SimpleCache<>();
     private transient Object[] patternItems;
 
     /*
@@ -2112,7 +2158,7 @@ public class SimpleDateFormat extends DateFormat {
         char itemType = 0;  // 0 for string literal, otherwise date/time pattern character
         int itemLength = 1;
 
-        List<Object> items = new ArrayList<Object>();
+        List<Object> items = new ArrayList<>();
 
         for (int i = 0; i < pattern.length(); i++) {
             char ch = pattern.charAt(i);
@@ -2225,8 +2271,17 @@ public class SimpleDateFormat extends DateFormat {
      */
     private void initLocalZeroPaddingNumberFormat() {
         if (numberFormat instanceof DecimalFormat) {
-            decDigits = ((DecimalFormat)numberFormat).getDecimalFormatSymbols().getDigits();
+            DecimalFormatSymbols tmpDecfs = ((DecimalFormat)numberFormat).getDecimalFormatSymbols();
+            String[] tmpDigits = tmpDecfs.getDigitStringsLocal();
             useLocalZeroPaddingNumberFormat = true;
+            decDigits = new char[10];
+            for (int i = 0; i < 10; i++) {
+                if (tmpDigits[i].length() > 1) {
+                    useLocalZeroPaddingNumberFormat = false;
+                    break;
+                }
+                decDigits[i] = tmpDigits[i].charAt(0);
+            }
         } else if (numberFormat instanceof DateNumberFormat) {
             decDigits = ((DateNumberFormat)numberFormat).getDigits();
             useLocalZeroPaddingNumberFormat = true;
@@ -2312,6 +2367,13 @@ public class SimpleDateFormat extends DateFormat {
     }
 
     /**
+     * Maximum range for detecting daylight offset of a time zone when parsed time zone
+     * string indicates it's daylight saving time, but the detected time zone does not
+     * observe daylight saving time at the parsed date.
+     */
+    private static final long MAX_DAYLIGHT_DETECTION_RANGE = 30*365*24*60*60*1000L;
+
+    /**
      * Overrides DateFormat
      * @see DateFormat
      */
@@ -2341,9 +2403,9 @@ public class SimpleDateFormat extends DateFormat {
         // Hold the day period until everything else is parsed, because we need
         // the hour to interpret time correctly.
         // Using an one-element array for output parameter.
-        Output<DayPeriodRules.DayPeriod> dayPeriod = new Output<DayPeriodRules.DayPeriod>(null);
+        Output<DayPeriodRules.DayPeriod> dayPeriod = new Output<>(null);
 
-        Output<TimeType> tzTimeType = new Output<TimeType>(TimeType.UNKNOWN);
+        Output<TimeType> tzTimeType = new Output<>(TimeType.UNKNOWN);
         boolean[] ambiguousYear = { false };
 
         // item index for the first numeric field within a contiguous numeric run
@@ -2665,50 +2727,46 @@ public class SimpleDateFormat extends DateFormat {
                     } else { // tztype == TZTYPE_DST
                         if (offsets[1] == 0) {
                             if (btz != null) {
-                                long time = localMillis + offsets[0];
-                                // We use the nearest daylight saving time rule.
-                                TimeZoneTransition beforeTrs, afterTrs;
-                                long beforeT = time, afterT = time;
-                                int beforeSav = 0, afterSav = 0;
+                                // This implementation resolves daylight saving time offset
+                                // closest rule after the given time.
+                                long baseTime = localMillis + offsets[0];
+                                long time = baseTime;
+                                long limit = baseTime + MAX_DAYLIGHT_DETECTION_RANGE;
+                                TimeZoneTransition trs = null;
 
-                                // Search for DST rule before or on the time
-                                while (true) {
-                                    beforeTrs = btz.getPreviousTransition(beforeT, true);
-                                    if (beforeTrs == null) {
+                                // Search for DST rule after the given time
+                                while (time < limit) {
+                                    trs = btz.getNextTransition(time, false);
+                                    if (trs == null) {
                                         break;
                                     }
-                                    beforeT = beforeTrs.getTime() - 1;
-                                    beforeSav = beforeTrs.getFrom().getDSTSavings();
-                                    if (beforeSav != 0) {
+                                    resolvedSavings = trs.getTo().getDSTSavings();
+                                    if (resolvedSavings != 0) {
                                         break;
                                     }
+                                    time = trs.getTime();
                                 }
 
-                                // Search for DST rule after the time
-                                while (true) {
-                                    afterTrs = btz.getNextTransition(afterT, false);
-                                    if (afterTrs == null) {
-                                        break;
+                                if (resolvedSavings == 0) {
+                                    // If no DST rule after the given time was found, search for
+                                    // DST rule before.
+                                    time = baseTime;
+                                    limit = baseTime - MAX_DAYLIGHT_DETECTION_RANGE;
+                                    while (time > limit) {
+                                        trs = btz.getPreviousTransition(time, true);
+                                        if (trs == null) {
+                                            break;
+                                        }
+                                        resolvedSavings = trs.getFrom().getDSTSavings();
+                                        if (resolvedSavings != 0) {
+                                            break;
+                                        }
+                                        time = trs.getTime() - 1;
                                     }
-                                    afterT = afterTrs.getTime();
-                                    afterSav = afterTrs.getTo().getDSTSavings();
-                                    if (afterSav != 0) {
-                                        break;
-                                    }
-                                }
 
-                                if (beforeTrs != null && afterTrs != null) {
-                                    if (time - beforeT > afterT - time) {
-                                        resolvedSavings = afterSav;
-                                    } else {
-                                        resolvedSavings = beforeSav;
+                                    if (resolvedSavings == 0) {
+                                        resolvedSavings = btz.getDSTSavings();
                                     }
-                                } else if (beforeTrs != null && beforeSav != 0) {
-                                    resolvedSavings = beforeSav;
-                                } else if (afterTrs != null && afterSav != 0) {
-                                    resolvedSavings = afterSav;
-                                } else {
-                                    resolvedSavings = btz.getDSTSavings();
                                 }
                             } else {
                                 resolvedSavings = tz.getDSTSavings();
@@ -2811,7 +2869,7 @@ public class SimpleDateFormat extends DateFormat {
                     char afterType = ((PatternItem) after).type;
                     if (DATE_PATTERN_TYPE.contains(beforeType) != DATE_PATTERN_TYPE.contains(afterType)) {
                         int newPos = originalPos;
-                        while (true) {
+                        while (newPos < tlen) {
                             char ich = text.charAt(newPos);
                             if (!PatternProps.isWhiteSpace(ich)) {
                                 break;
@@ -3210,10 +3268,7 @@ public class SimpleDateFormat extends DateFormat {
                 /* Skip this for Chinese calendar, moved from ChineseDateFormat */
                 if ( override != null && (override.compareTo("hebr") == 0 || override.indexOf("y=hebr") >= 0) && value < 1000 ) {
                     value += HEBREW_CAL_CUR_MILLENIUM_START_YEAR;
-                } else if (count == 2 && (pos.getIndex() - start) == 2 && cal.haveDefaultCentury()
-                    && UCharacter.isDigit(text.charAt(start))
-                    && UCharacter.isDigit(text.charAt(start+1)))
-                    {
+                } else if (count == 2 && countDigits(text, start, pos.getIndex()) == 2 && cal.haveDefaultCentury()) {
                         // Assume for example that the defaultCenturyStart is 6/18/1903.
                         // This means that two-digit years will be forced into the range
                         // 6/18/1903 to 6/17/2003.  As a result, years 00, 01, and 02
@@ -3226,7 +3281,7 @@ public class SimpleDateFormat extends DateFormat {
                         ambiguousYear[0] = value == ambiguousTwoDigitYear;
                         value += (getDefaultCenturyStartYear()/100)*100 +
                             (value < ambiguousTwoDigitYear ? 100 : 0);
-                    }
+                }
                 cal.set(field, value);
 
                 // Delayed checking for adjustment of Hebrew month numbers in non-leap years.
@@ -3306,7 +3361,7 @@ public class SimpleDateFormat extends DateFormat {
                 return pos.getIndex();
             case 8: // 'S' - FRACTIONAL_SECOND
                 // Fractional seconds left-justify
-                i = pos.getIndex() - start;
+                i = countDigits(text, start, pos.getIndex());
                 if (i < 3) {
                     while (i < 3) {
                         value *= 10;
@@ -3586,7 +3641,7 @@ public class SimpleDateFormat extends DateFormat {
                      // not get here but leave support in for future definition.
             {
                 // Try matching a time separator.
-                ArrayList<String> data = new ArrayList<String>(3);
+                ArrayList<String> data = new ArrayList<>(3);
                 data.add(formatData.getTimeSeparatorString());
 
                 // Add the default, if different from the locale.
@@ -3772,6 +3827,26 @@ public class SimpleDateFormat extends DateFormat {
         return number;
     }
 
+    /**
+     * Counts number of digit code points in the specified text.
+     *
+     * @param text  input text
+     * @param start start index, inclusive
+     * @param end   end index, exclusive
+     * @return  number of digits found in the text in the specified range.
+     */
+    private static int countDigits(String text, int start, int end) {
+        int numDigits = 0;
+        int idx = start;
+        while (idx < end) {
+            int cp = text.codePointAt(idx);
+            if (UCharacter.isDigit(cp)) {
+                numDigits++;
+            }
+            idx += UCharacter.charCount(cp);
+        }
+        return numDigits;
+    }
 
     /**
      * Translate a pattern, mapping each character in the from string to the
@@ -3838,6 +3913,31 @@ public class SimpleDateFormat extends DateFormat {
         setLocale(null, null);
         // reset parsed pattern items
         patternItems = null;
+
+        // Hack to update use of Gannen year numbering for ja@calendar=japanese -
+        // use only if format is non-numeric (includes 年) and no other fDateOverride.
+        if (calendar != null && calendar.getType().equals("japanese") &&
+                locale != null && locale.getLanguage().equals("ja")) {
+            if (override != null && override.equals("y=jpanyear") && !hasHanYearChar) {
+                // Gannen numbering is set but new pattern should not use it, unset;
+                // use procedure from setNumberFormat(NUmberFormat) to clear overrides
+                numberFormatters = null;
+                overrideMap = null;
+                override = null; // record status
+            } else if (override == null && hasHanYearChar) {
+                // No current override (=> no Gannen numbering) but new pattern needs it;
+                // use procedures from initNumberFormatters / setNumberFormat(String,NumberFormat)
+                numberFormatters = new HashMap<>();
+                overrideMap = new HashMap<>();
+                overrideMap.put('y',"jpanyear");
+                ULocale ovrLoc = new ULocale(locale.getBaseName()+"@numbers=jpanyear");
+                NumberFormat nf = NumberFormat.createInstance(ovrLoc,NumberFormat.NUMBERSTYLE);
+                nf.setGroupingUsed(false);
+                useLocalZeroPaddingNumberFormat = false;
+                numberFormatters.put("jpanyear",nf);
+                override = "y=jpanyear"; // record status
+            }
+        }
     }
 
     /**
@@ -4024,7 +4124,7 @@ public class SimpleDateFormat extends DateFormat {
         }
         StringBuffer toAppendTo = new StringBuffer();
         FieldPosition pos = new FieldPosition(0);
-        List<FieldPosition> attributes = new ArrayList<FieldPosition>();
+        List<FieldPosition> attributes = new ArrayList<>();
         format(cal, getContext(DisplayContext.Type.CAPITALIZATION), toAppendTo, pos, attributes);
 
         AttributedString as = new AttributedString(toAppendTo.toString());
@@ -4252,10 +4352,10 @@ public class SimpleDateFormat extends DateFormat {
                 PatternItem item = (PatternItem)items[i];
                 if (useFastFormat) {
                     subFormat(appendTo, item.type, item.length, appendTo.length(),
-                              i, capSetting, pos, fromCalendar);
+                              i, capSetting, pos, item.type, fromCalendar);
                 } else {
                     appendTo.append(subFormat(item.type, item.length, appendTo.length(),
-                                              i, capSetting, pos, fromCalendar));
+                                              i, capSetting, pos, item.type, fromCalendar));
                 }
             }
         }
@@ -4270,10 +4370,10 @@ public class SimpleDateFormat extends DateFormat {
                 PatternItem item = (PatternItem)items[i];
                 if (useFastFormat) {
                     subFormat(appendTo, item.type, item.length, appendTo.length(),
-                              i, capSetting, pos, toCalendar);
+                              i, capSetting, pos, item.type, toCalendar);
                 } else {
                     appendTo.append(subFormat(item.type, item.length, appendTo.length(),
-                                              i, capSetting, pos, toCalendar));
+                                              i, capSetting, pos, item.type, toCalendar));
                 }
             }
         }
@@ -4376,10 +4476,10 @@ public class SimpleDateFormat extends DateFormat {
 
         // initialize mapping if not there
         if (numberFormatters == null) {
-            numberFormatters = new HashMap<String, NumberFormat>();
+            numberFormatters = new HashMap<>();
         }
         if (overrideMap == null) {
-            overrideMap = new HashMap<Character, String>();
+            overrideMap = new HashMap<>();
         }
 
         // separate string into char and add to maps
@@ -4417,8 +4517,8 @@ public class SimpleDateFormat extends DateFormat {
 
     private void initNumberFormatters(ULocale loc) {
 
-       numberFormatters = new HashMap<String, NumberFormat>();
-       overrideMap = new HashMap<Character, String>();
+       numberFormatters = new HashMap<>();
+       overrideMap = new HashMap<>();
        processOverrideString(loc,override);
 
     }
@@ -4479,12 +4579,16 @@ public class SimpleDateFormat extends DateFormat {
     private void parsePattern() {
         hasMinute = false;
         hasSecond = false;
+        hasHanYearChar = false;
 
         boolean inQuote = false;
         for (int i = 0; i < pattern.length(); ++i) {
             char ch = pattern.charAt(i);
             if (ch == '\'') {
                 inQuote = !inQuote;
+            }
+            if (ch == '\u5E74') { // don't care whether this is inside quotes
+                hasHanYearChar = true;
             }
             if (!inQuote) {
                 if (ch == 'm') {

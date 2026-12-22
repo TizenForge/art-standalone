@@ -45,6 +45,11 @@ HOST_GLOBAL_CFLAGS += -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fstack-protector
 # See bug 12708004.
 HOST_GLOBAL_CFLAGS += -D__STDC_FORMAT_MACROS -D__STDC_CONSTANT_MACROS
 
+# A soft-float toolchain calls a library function for each float operation. softfp uses the FPU and keeps the ABI.
+ifneq ($(shell $(HOST_CC) -dM -E -x c /dev/null | grep __SOFTFP__),)
+HOST_GLOBAL_CFLAGS += -mfloat-abi=softfp -mfpu=neon
+endif
+
 HOST_NO_UNDEFINED_LDFLAGS := -Wl,--no-undefined
 
 

@@ -1,6 +1,9 @@
 non_openjdk_javadoc_files := \
   luni/src/main/java/android/system/ErrnoException.java \
   luni/src/main/java/android/system/GaiException.java \
+  luni/src/main/java/android/system/IcmpHeaders.java \
+  luni/src/main/java/android/system/Int32Ref.java \
+  luni/src/main/java/android/system/Int64Ref.java \
   luni/src/main/java/android/system/NetlinkSocketAddress.java \
   luni/src/main/java/android/system/Os.java \
   luni/src/main/java/android/system/OsConstants.java \
@@ -8,12 +11,14 @@ non_openjdk_javadoc_files := \
   luni/src/main/java/android/system/StructAddrinfo.java \
   luni/src/main/java/android/system/StructCapUserData.java \
   luni/src/main/java/android/system/StructCapUserHeader.java \
+  luni/src/main/java/android/system/StructCmsghdr.java \
   luni/src/main/java/android/system/StructFlock.java \
   luni/src/main/java/android/system/StructGroupReq.java \
   luni/src/main/java/android/system/StructGroupSourceReq.java \
   luni/src/main/java/android/system/StructIcmpHdr.java \
   luni/src/main/java/android/system/StructIfaddrs.java \
   luni/src/main/java/android/system/StructLinger.java \
+  luni/src/main/java/android/system/StructMsghdr.java \
   luni/src/main/java/android/system/StructPasswd.java \
   luni/src/main/java/android/system/StructPollfd.java \
   luni/src/main/java/android/system/StructRlimit.java \
@@ -44,6 +49,7 @@ non_openjdk_javadoc_files := \
   dalvik/src/main/java/dalvik/annotation/Throws.java \
   dalvik/src/main/java/dalvik/annotation/optimization/CriticalNative.java \
   dalvik/src/main/java/dalvik/annotation/optimization/FastNative.java \
+  dalvik/src/main/java/dalvik/annotation/optimization/ReachabilitySensitive.java \
   dalvik/src/main/java/dalvik/bytecode/OpcodeInfo.java \
   dalvik/src/main/java/dalvik/bytecode/Opcodes.java \
   dalvik/src/main/java/dalvik/system/AllocationLimitError.java \
@@ -69,6 +75,7 @@ non_openjdk_javadoc_files := \
   dalvik/src/main/java/dalvik/system/VMDebug.java \
   libart/src/main/java/dalvik/system/VMRuntime.java \
   libart/src/main/java/dalvik/system/VMStack.java \
+  dalvik/src/main/java/dalvik/system/AppSpecializationHooks.java \
   dalvik/src/main/java/dalvik/system/ZygoteHooks.java \
   libart/src/main/java/java/lang/AndroidHardcodedSystemProperties.java \
   libart/src/main/java/java/lang/Daemons.java \
@@ -83,9 +90,6 @@ non_openjdk_javadoc_files := \
   luni/src/main/java/java/net/DefaultFileNameMap.java \
   luni/src/main/java/java/nio/NIOAccess.java \
   luni/src/main/java/java/nio/NioUtils.java \
-  luni/src/main/java/java/nio/charset/CharsetDecoderICU.java \
-  luni/src/main/java/java/nio/charset/CharsetEncoderICU.java \
-  luni/src/main/java/java/nio/charset/CharsetICU.java \
   luni/src/main/java/java/nio/charset/ModifiedUtf8.java \
   luni/src/main/java/javax/xml/XMLConstants.java \
   luni/src/main/java/javax/xml/datatype/DatatypeConfigurationException.java \
@@ -234,6 +238,8 @@ non_openjdk_javadoc_files := \
 
 non_openjdk_java_files := \
   luni/src/main/java/android/system/UnixSocketAddress.java \
+  luni/src/main/java/android/system/VmSocketAddress.java \
+  luni/src/main/java/libcore/internal/Java9LanguageFeatures.java \
   luni/src/main/java/java/net/AddressCache.java \
   luni/src/main/java/libcore/icu/CollationKeyICU.java \
   luni/src/main/java/libcore/icu/DateIntervalFormat.java \
@@ -241,7 +247,6 @@ non_openjdk_java_files := \
   luni/src/main/java/libcore/icu/DateUtilsBridge.java \
   luni/src/main/java/libcore/icu/ICU.java \
   luni/src/main/java/libcore/icu/LocaleData.java \
-  luni/src/main/java/libcore/icu/NativeConverter.java \
   luni/src/main/java/libcore/icu/RelativeDateTimeFormatter.java \
   luni/src/main/java/libcore/icu/TimeZoneNames.java \
   luni/src/main/java/libcore/internal/StringPool.java \
@@ -265,6 +270,9 @@ non_openjdk_java_files := \
   luni/src/main/java/libcore/io/Streams.java \
   luni/src/main/java/libcore/math/MathUtils.java \
   luni/src/main/java/libcore/net/MimeUtils.java \
+  luni/src/main/java/libcore/net/InetAddressUtils.java \
+  luni/src/main/java/libcore/content/type/MimeMap.java \
+  luni/src/main/java/libcore/util/ArrayUtils.java \
   luni/src/main/java/libcore/net/NetworkSecurityPolicy.java \
   luni/src/main/java/libcore/net/UriCodec.java \
   luni/src/main/java/libcore/net/event/NetworkEventDispatcher.java \
@@ -292,10 +300,7 @@ non_openjdk_java_files := \
   luni/src/main/java/libcore/util/Objects.java \
   luni/src/main/java/libcore/util/RecoverySystem.java \
   luni/src/main/java/libcore/util/SneakyThrow.java \
-  luni/src/main/java/libcore/util/TimeZoneDataFiles.java \
-  luni/src/main/java/libcore/util/TimeZoneFinder.java \
   luni/src/main/java/libcore/util/ZoneInfo.java \
-  luni/src/main/java/libcore/util/ZoneInfoDB.java \
   luni/src/main/java/libcore/util/HexEncoding.java \
   dalvik/src/main/java/org/apache/harmony/dalvik/NativeTestTarget.java \
   dalvik/src/main/java/org/apache/harmony/dalvik/ddmc/Chunk.java \
@@ -308,6 +313,8 @@ non_openjdk_java_files := \
   luni/src/main/java/org/apache/harmony/security/provider/crypto/SHA1Impl.java \
   luni/src/main/java/org/apache/harmony/security/provider/crypto/CryptoProvider.java \
   luni/src/main/java/org/apache/harmony/security/provider/crypto/SHA1PRNG_SecureRandomImpl.java \
+  luni/src/main/java/org/apache/harmony/security/provider/crypto/SystemRandomProvider.java \
+  luni/src/main/java/org/apache/harmony/security/provider/crypto/SystemRandomSpi.java \
   luni/src/main/java/org/apache/harmony/security/provider/crypto/SHA1Constants.java \
   luni/src/main/java/org/apache/harmony/xml/ExpatAttributes.java \
   luni/src/main/java/org/apache/harmony/xml/ExpatException.java \
@@ -341,4 +348,6 @@ non_openjdk_java_files := \
   libart/src/main/java/java/lang/StringFactory.java \
   xml/src/main/java/org/kxml2/io/KXmlParser.java \
   xml/src/main/java/org/kxml2/io/KXmlSerializer.java \
+  xml/src/main/java/com/android/org/kxml2/io/KXmlParser.java \
+  xml/src/main/java/com/android/org/kxml2/io/KXmlSerializer.java \
   $(non_openjdk_javadoc_files)

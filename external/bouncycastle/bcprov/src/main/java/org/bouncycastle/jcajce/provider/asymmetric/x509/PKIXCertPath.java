@@ -172,6 +172,17 @@ public  class PKIXCertPath
         throws CertificateException
     {
         super("X.509");
+        // ATL-added: refuse null and restore the stream after a failure, as Conscrypt does
+        if (inStream == null)
+        {
+            throw new CertificateException("inStream == null");
+        }
+        InputStream original = inStream;
+        if (original.markSupported())
+        {
+            original.mark(64);
+        }
+        boolean parsed = false;
         try
         {
             if (encoding.equalsIgnoreCase("PkiPath"))
@@ -208,6 +219,7 @@ public  class PKIXCertPath
             {
                 throw new CertificateException("unsupported encoding: " + encoding);
             }
+            parsed = true;
         }
         catch (IOException ex)
         {
@@ -216,6 +228,19 @@ public  class PKIXCertPath
         catch (NoSuchProviderException ex)
         {
             throw new CertificateException("BouncyCastle provider not found while trying to get a CertificateFactory:\n" + ex.toString());
+        }
+        finally
+        {
+            if (!parsed && original.markSupported())
+            {
+                try
+                {
+                    original.reset();
+                }
+                catch (IOException ignored)
+                {
+                }
+            }
         }
 
         this.certificates = sortCerts(certificates);

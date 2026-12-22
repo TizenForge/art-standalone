@@ -23,7 +23,8 @@ libutils_impl_defaults_CFLAGS   = $(libutils_defaults_CFLAGS)
 libutils_impl_defaults_LDFLAGS  = $(libutils_defaults_LDFLAGS)
 libutils_impl_defaults_LDLIBS   = $(libutils_defaults_LDLIBS)
 libutils_impl_defaults_SHARED_LIBS = \
-        libbase
+        libbase \
+        libcutils
 libutils_impl_defaults_SRCS     =  \
         $(libutils_defaults_SRCS) \
         Looper.cpp \

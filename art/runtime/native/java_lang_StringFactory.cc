@@ -56,6 +56,16 @@ static jstring StringFactory_newStringFromBytes(JNIEnv* env, jclass, jbyteArray 
   return soa.AddLocalReference<jstring>(result);
 }
 
+// The caller checks the range and passes an array that is not null.
+static jstring StringFactory_newStringFromUtf8Bytes(JNIEnv* env, jclass, jbyteArray java_data,
+                                                    jint offset, jint byte_count) {
+  ScopedFastNativeObjectAccess soa(env);
+  StackHandleScope<1> hs(soa.Self());
+  Handle<mirror::ByteArray> byte_array(hs.NewHandle(soa.Decode<mirror::ByteArray>(java_data)));
+  return soa.AddLocalReference<jstring>(
+      mirror::String::AllocFromUtf8ByteArray(soa.Self(), byte_array, offset, byte_count));
+}
+
 // The char array passed as `java_data` must not be a null reference.
 static jstring StringFactory_newStringFromChars(JNIEnv* env, jclass, jint offset,
                                                 jint char_count, jcharArray java_data) {
@@ -91,6 +101,7 @@ static jstring StringFactory_newStringFromString(JNIEnv* env, jclass, jstring to
 
 static JNINativeMethod gMethods[] = {
   FAST_NATIVE_METHOD(StringFactory, newStringFromBytes, "([BIII)Ljava/lang/String;"),
+  FAST_NATIVE_METHOD(StringFactory, newStringFromUtf8Bytes, "([BII)Ljava/lang/String;"),
   FAST_NATIVE_METHOD(StringFactory, newStringFromChars, "(II[C)Ljava/lang/String;"),
   FAST_NATIVE_METHOD(StringFactory, newStringFromString, "(Ljava/lang/String;)Ljava/lang/String;"),
 };

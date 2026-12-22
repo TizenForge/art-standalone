@@ -36,7 +36,20 @@ bool Plugin::Load(/*out*/std::string* error_msg) {
   void* res = dlopen(library_.c_str(), RTLD_LAZY);
   if (res == nullptr) {
     *error_msg = StringPrintf("dlopen failed: %s", dlerror());
-    return false;
+    // dlopen does not search the folder of libart.so, where the plugins are.
+    Dl_info libart;
+    if (library_.find('/') != std::string::npos ||
+        dladdr(&PLUGIN_INITIALIZATION_FUNCTION_NAME, &libart) == 0) {
+      return false;
+    }
+    std::string path(libart.dli_fname);
+    path.erase(path.rfind('/') + 1);
+    path += library_;
+    res = dlopen(path.c_str(), RTLD_LAZY);
+    if (res == nullptr) {
+      *error_msg += StringPrintf("; %s", dlerror());
+      return false;
+    }
   }
   // Get the initializer function
   PluginInitializationFunction init = reinterpret_cast<PluginInitializationFunction>(

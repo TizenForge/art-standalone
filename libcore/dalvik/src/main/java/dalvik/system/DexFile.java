@@ -103,8 +103,9 @@ public final class DexFile {
         //System.out.println("DEX FILE cookie is " + mCookie + " fileName=" + fileName);
     }
 
-    DexFile(ByteBuffer buf) throws IOException {
-        mCookie = openInMemoryDexFile(buf);
+    DexFile(ByteBuffer[] bufs, ClassLoader loader, DexPathList.Element[] elements)
+            throws IOException {
+        mCookie = openInMemoryDexFiles(bufs, loader, elements);
         mInternalCookie = mCookie;
         mFileName = null;
     }
@@ -359,12 +360,29 @@ public final class DexFile {
                                  elements);
     }
 
-    private static Object openInMemoryDexFile(ByteBuffer buf) throws IOException {
-        if (buf.isDirect()) {
-            return createCookieWithDirectBuffer(buf, buf.position(), buf.limit());
-        } else {
-            return createCookieWithArray(buf.array(), buf.position(), buf.limit());
+    private static Object openInMemoryDexFiles(ByteBuffer[] bufs, ClassLoader loader,
+            DexPathList.Element[] elements) throws IOException {
+        // The native method gets the arrays and the limits, so it does not call Java methods.
+        byte[][] arrays = new byte[bufs.length][];
+        int[] starts = new int[bufs.length];
+        int[] ends = new int[bufs.length];
+        for (int i = 0; i < bufs.length; ++i) {
+            ByteBuffer buf = bufs[i];
+            if (buf.isDirect()) {
+                starts[i] = buf.position();
+                ends[i] = buf.limit();
+            } else if (buf.hasArray()) {
+                arrays[i] = buf.array();
+                starts[i] = buf.arrayOffset() + buf.position();
+                ends[i] = buf.arrayOffset() + buf.limit();
+            } else {
+                // A read-only buffer does not give access to its array.
+                arrays[i] = new byte[buf.remaining()];
+                buf.duplicate().get(arrays[i]);
+                ends[i] = arrays[i].length;
+            }
         }
+        return openInMemoryDexFilesNative(bufs, arrays, starts, ends, loader, elements);
     }
 
     private static native Object openInMemoryDexFilesNative(ByteBuffer[] bufs, byte[][] arrays,
@@ -375,9 +393,6 @@ public final class DexFile {
 
     /*package*/ static native String getClassLoaderContext(ClassLoader classLoader,
             DexPathList.Element[] elements);
-
-    private static native Object createCookieWithDirectBuffer(ByteBuffer buf, int start, int end);
-    private static native Object createCookieWithArray(byte[] buf, int start, int end);
 
     /*
      * Returns true if the dex file is backed by a valid oat file.

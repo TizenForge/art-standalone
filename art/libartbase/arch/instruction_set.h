@@ -246,6 +246,11 @@ NO_RETURN void GetStackOverflowReservedBytesFailure(const char* error_msg);
 
 }  // namespace instruction_set_details
 
+// Samsung kernels ignore a SIGSEGV handler when the fault is outside signed code, so these targets compare the stack pointer with the stack end.
+constexpr bool HasExplicitStackOverflowChecks(InstructionSet isa) {
+  return isa == InstructionSet::kArm || isa == InstructionSet::kThumb2 || isa == InstructionSet::kX86_64;
+}
+
 ALWAYS_INLINE
 constexpr size_t GetStackOverflowReservedBytes(InstructionSet isa) {
   switch (isa) {

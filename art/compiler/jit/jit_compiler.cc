@@ -45,6 +45,9 @@ void JitCompiler::ParseCompilerOptions() {
   // Special case max code units for inlining, whose default is "unset" (implictly
   // meaning no limit). Do this before parsing the actual passed options.
   compiler_options_->SetInlineMaxCodeUnits(CompilerOptions::kDefaultInlineMaxCodeUnits);
+  // The default is for dex2oat. In the JIT, debug info costs memory for each class and method, and
+  // stops the collection of JIT code.
+  compiler_options_->generate_debug_info_ = false;
   Runtime* runtime = Runtime::Current();
   {
     std::string error_msg;
@@ -102,9 +105,12 @@ void JitCompiler::ParseCompilerOptions() {
 
   if (instruction_set_features == nullptr) {
     // '--instruction-set-features/--instruction-set-variant' were not used.
-    // Use build-time defined features.
-    instruction_set_features = InstructionSetFeatures::FromCppDefines();
+    // The build-time features of ARM are a minimum for all CPUs, and JIT code runs only on this CPU.
+    instruction_set_features = (kRuntimeISA == InstructionSet::kArm)
+        ? InstructionSetFeatures::FromHwcap()
+        : InstructionSetFeatures::FromCppDefines();
   }
+  VLOG(jit) << "JIT instruction set features: " << instruction_set_features->GetFeatureString();
   compiler_options_->instruction_set_features_ = std::move(instruction_set_features);
   compiler_options_->compiling_with_core_image_ =
       CompilerOptions::IsCoreImageFilename(runtime->GetImageLocation());

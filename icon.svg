@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <title>TizenForge · art-standalone</title>
+  <rect rx="12" width="64" height="64" fill="#16181C"/>
+  <g fill="#FF591A">
+    <path fill-rule="evenodd" d="M22 14H27V10Q27 7 30 7H34Q37 7 37 10V14H42Q50 14 50 22V27H54Q57 27 57 30V34Q57 37 54 37H50V42Q50 50 42 50H37V54Q37 57 34 57H30Q27 57 27 54V50H22Q14 50 14 42V37H10Q7 37 7 34V30Q7 27 10 27H14V22Q14 14 22 14Z M26 23Q26 21 28 22L42 31Q43.5 32 42 33L28 42Q26 43 26 41Z"/>
+  </g>
+</svg>

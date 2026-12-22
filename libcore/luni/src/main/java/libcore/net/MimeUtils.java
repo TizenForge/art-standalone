@@ -19,6 +19,7 @@ package libcore.net;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import libcore.content.type.MimeMap;
 
 /**
  * Utilities for dealing with MIME types.
@@ -407,6 +408,18 @@ public final class MimeUtils {
         if (!extensionToMimeTypeMap.containsKey(extension)) {
             extensionToMimeTypeMap.put(extension, mimeType);
         }
+    }
+
+    /** Returns the same table as a MimeMap, which is the API of Android 12. */
+    public static MimeMap toMimeMap() {
+        MimeMap.Builder builder = MimeMap.builder();
+        for (Map.Entry<String, String> e : extensionToMimeTypeMap.entrySet()) {
+            builder.addMimeMapping("?" + e.getValue(), e.getKey());
+        }
+        for (Map.Entry<String, String> e : mimeTypeToExtensionMap.entrySet()) {
+            builder.addMimeMapping(e.getKey(), "?" + e.getValue());
+        }
+        return builder.build();
     }
 
     private MimeUtils() {

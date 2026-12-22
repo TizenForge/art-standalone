@@ -154,6 +154,13 @@ class MANAGED String final : public Object {
                                        const uint16_t* utf16_data_in)
       REQUIRES_SHARED(Locks::mutator_lock_) REQUIRES(!Roles::uninterruptible_);
 
+  // Decodes UTF-8 as new String(byte[], int, int, UTF_8). The caller must check the range.
+  static ObjPtr<String> AllocFromUtf8ByteArray(Thread* self,
+                                               Handle<ByteArray> array,
+                                               int32_t offset,
+                                               int32_t byte_count)
+      REQUIRES_SHARED(Locks::mutator_lock_) REQUIRES(!Roles::uninterruptible_);
+
   static ObjPtr<String> AllocFromModifiedUtf8(Thread* self, const char* utf)
       REQUIRES_SHARED(Locks::mutator_lock_) REQUIRES(!Roles::uninterruptible_);
 

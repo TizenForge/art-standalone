@@ -98,6 +98,18 @@ public abstract class Reference<T> {
         return getReferent();
     }
 
+    /**
+     * Tests if the referent of this reference object is {@code obj}.
+     * Using a {@code null} {@code obj} returns {@code true} if the
+     * reference object has been cleared.
+     *
+     * @param obj the object to compare with this reference object's referent
+     * @return {@code true} if {@code obj} is the referent of this reference object
+     */
+    public final boolean refersTo(T obj) {
+        return getReferent() == obj;
+    }
+
     @FastNative
     private final native T getReferent();
 

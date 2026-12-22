@@ -26,13 +26,15 @@
 
 package java.util.regex;
 
-import libcore.util.NativeAllocationRegistry;
+import dalvik.system.VMRuntime;
+import com.android.icu.util.regex.PatternNative;
 
 import java.util.Iterator;
 import java.util.ArrayList;
 import java.util.NoSuchElementException;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -927,11 +929,51 @@ public final class Pattern implements java.io.Serializable
      */
     private final int flags;
 
-    transient long address;
+    transient PatternNative nativePattern;
 
-    private static final NativeAllocationRegistry registry = new NativeAllocationRegistry(
-            Pattern.class.getClassLoader(), getNativeFinalizer(), nativeSize());
+    /**
+     * Patterns of {@link #matches}, {@link #replace} and {@link #split}. Apps repeat these calls with few expressions.
+     * A slot never changes after its first pattern, so no thread can free a pattern that another thread uses.
+     */
+    private static final AtomicReferenceArray<Pattern> cache = new AtomicReferenceArray<>(64);
+    private static final int CACHE_PROBES = 4;
+    private static final int CACHE_MAX_LENGTH = 256;
 
+    private static int cacheSlot(String regex, int probe) {
+        int hash = regex.hashCode();
+        return ((hash ^ (hash >>> 16) ^ (hash >>> 8)) + probe) & (cache.length() - 1);
+    }
+
+    /** Gives a pattern for one operation of this class. {@link #recycle} must follow. */
+    private static Pattern obtain(String regex) {
+        if (regex == null) {
+            throw new NullPointerException("pattern == null");
+        }
+        if (regex.length() <= CACHE_MAX_LENGTH) {
+            for (int i = 0; i < CACHE_PROBES; i++) {
+                int slot = cacheSlot(regex, i);
+                Pattern p = cache.get(slot);
+                if (p == null) {
+                    p = compile(regex);
+                    cache.compareAndSet(slot, null, p);
+                    return p;
+                }
+                if (p.pattern.equals(regex)) {
+                    return p;
+                }
+            }
+        }
+        return compile(regex);
+    }
+
+    private static void recycle(Pattern p) {
+        for (int i = 0; i < CACHE_PROBES; i++) {
+            if (cache.get(cacheSlot(p.pattern, i)) == p) {
+                return;
+            }
+        }
+        p.release();
+    }
 
     /**
      * Compiles the given regular expression into a pattern.  </p>
@@ -1043,9 +1085,57 @@ public final class Pattern implements java.io.Serializable
      *          If the expression's syntax is invalid
      */
     public static boolean matches(String regex, CharSequence input) {
-        Pattern p = Pattern.compile(regex);
-        Matcher m = p.matcher(input);
-        return m.matches();
+        Pattern p = obtain(regex);
+        try {
+            Matcher m = p.matcher(input);
+            try {
+                return m.matches();
+            } finally {
+                m.release();
+            }
+        } finally {
+            recycle(p);
+        }
+    }
+
+    /**
+     * Equivalent to {@code compile(regex).matcher(input).replaceAll(replacement)} or
+     * {@code replaceFirst(replacement)}, but frees the native memory immediately.
+     * @hide
+     */
+    public static String replace(String regex, String input, String replacement, boolean all) {
+        Pattern p = obtain(regex);
+        try {
+            Matcher m = p.matcher(input);
+            try {
+                return all ? m.replaceAll(replacement) : m.replaceFirst(replacement);
+            } finally {
+                m.release();
+            }
+        } finally {
+            recycle(p);
+        }
+    }
+
+    /**
+     * Equivalent to {@code compile(regex).split(input, limit)}, but frees the native memory
+     * immediately.
+     * @hide
+     */
+    public static String[] split(String regex, String input, int limit) {
+        Pattern p = obtain(regex);
+        try {
+            return p.split(input, limit);
+        } finally {
+            recycle(p);
+        }
+    }
+
+    /**
+     * Frees the native peer before the GC does. Only for a pattern that no other code can use.
+     */
+    private void release() {
+        nativePattern.release();
     }
 
     /**
@@ -1118,19 +1208,29 @@ public final class Pattern implements java.io.Serializable
         boolean matchLimited = limit > 0;
         ArrayList<String> matchList = new ArrayList<>();
         Matcher m = matcher(input);
-
-        // Add segments before each match found
-        while(m.find()) {
-            if (!matchLimited || matchList.size() < limit - 1) {
-                String match = input.subSequence(index, m.start()).toString();
-                matchList.add(match);
-                index = m.end();
-            } else if (matchList.size() == limit - 1) { // last one
-                String match = input.subSequence(index,
-                                                 input.length()).toString();
-                matchList.add(match);
-                index = m.end();
+        try {
+            // Add segments before each match found
+            while(m.find()) {
+                if (!matchLimited || matchList.size() < limit - 1) {
+                    if (index == 0 && index == m.start() && m.start() == m.end()) {
+                        // no empty leading substring included for zero-width match
+                        // at the beginning of the input char sequence.
+                        if (VMRuntime.getRuntime().getTargetSdkVersion() > 28) {
+                            continue;
+                        }
+                    }
+                    String match = input.subSequence(index, m.start()).toString();
+                    matchList.add(match);
+                    index = m.end();
+                } else if (matchList.size() == limit - 1) { // last one
+                    String match = input.subSequence(index,
+                                                     input.length()).toString();
+                    matchList.add(match);
+                    index = m.end();
+                }
             }
+        } finally {
+            m.release();
         }
 
         // If no match was found, return this
@@ -1337,13 +1437,8 @@ public final class Pattern implements java.io.Serializable
         // These are the flags natively supported by ICU.
         // They even have the same value in native code.
         int icuFlags = flags & (CASE_INSENSITIVE | COMMENTS | MULTILINE | DOTALL | UNIX_LINES);
-        address = compileImpl(icuPattern, icuFlags);
-        registry.registerNativeAllocation(this, address);
+        nativePattern = PatternNative.create(icuPattern, icuFlags);
     }
-
-    private static native long compileImpl(String regex, int flags);
-    private static native long getNativeFinalizer();
-    private static native int nativeSize();
 
     /**
      * Creates a predicate which can be used to match a string.

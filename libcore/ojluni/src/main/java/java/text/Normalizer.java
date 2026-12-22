@@ -38,6 +38,10 @@
 
 package java.text;
 
+import android.icu.text.Normalizer2;
+
+import java.util.function.Supplier;
+
 /**
  * This class provides the method <code>normalize</code> which transforms Unicode
  * text into an equivalent composed or decomposed form, allowing for easier
@@ -106,8 +110,7 @@ package java.text;
  */
 public final class Normalizer {
 
-    private Normalizer() {
-    }
+   private Normalizer() {};
 
     /**
      * This enum provides constants of the four Unicode normalization forms
@@ -118,69 +121,71 @@ public final class Normalizer {
      *
      * @since 1.6
      */
+    // BEGIN Android-changed: remove static modifier and add mapping to equivalent ICU values.
     public enum Form {
 
         /**
          * Canonical decomposition.
          */
-        NFD(android.icu.text.Normalizer.NFD),
+        NFD(Normalizer2::getNFDInstance),
 
         /**
          * Canonical decomposition, followed by canonical composition.
          */
-        NFC(android.icu.text.Normalizer.NFC),
+        NFC(Normalizer2::getNFCInstance),
 
         /**
          * Compatibility decomposition.
          */
-        NFKD(android.icu.text.Normalizer.NFKD),
+        NFKD(Normalizer2::getNFKDInstance),
 
         /**
          * Compatibility decomposition, followed by canonical composition.
          */
-        NFKC(android.icu.text.Normalizer.NFKC);
+        NFKC(Normalizer2::getNFKCInstance);
 
-        private final android.icu.text.Normalizer.Mode icuMode;
+        private final Supplier<Normalizer2> icuNormalizer;
 
-        Form(android.icu.text.Normalizer.Mode icuMode) {
-            this.icuMode = icuMode;
+        Form(Supplier<Normalizer2> icuNormalizer) {
+            this.icuNormalizer = icuNormalizer;
         }
     }
+    // END Android-changed: remove static modifier and add mapping to equivalent ICU values.
 
     /**
      * Normalize a sequence of char values.
      * The sequence will be normalized according to the specified normalization
      * from.
-     *
-     * @param src  The sequence of char values to normalize.
-     * @param form The normalization form; one of
-     *             {@link java.text.Normalizer.Form#NFC},
-     *             {@link java.text.Normalizer.Form#NFD},
-     *             {@link java.text.Normalizer.Form#NFKC},
-     *             {@link java.text.Normalizer.Form#NFKD}
+     * @param src        The sequence of char values to normalize.
+     * @param form       The normalization form; one of
+     *                   {@link java.text.Normalizer.Form#NFC},
+     *                   {@link java.text.Normalizer.Form#NFD},
+     *                   {@link java.text.Normalizer.Form#NFKC},
+     *                   {@link java.text.Normalizer.Form#NFKD}
      * @return The normalized String
      * @throws NullPointerException If <code>src</code> or <code>form</code>
-     *                              is null.
+     * is null.
      */
     public static String normalize(CharSequence src, Form form) {
-        return android.icu.text.Normalizer.normalize(src.toString(), form.icuMode);
+        // Android-changed: Switched to ICU.
+        return form.icuNormalizer.get().normalize(src);
     }
 
     /**
      * Determines if the given sequence of char values is normalized.
-     *
-     * @param src  The sequence of char values to be checked.
-     * @param form The normalization form; one of
-     *             {@link java.text.Normalizer.Form#NFC},
-     *             {@link java.text.Normalizer.Form#NFD},
-     *             {@link java.text.Normalizer.Form#NFKC},
-     *             {@link java.text.Normalizer.Form#NFKD}
+     * @param src        The sequence of char values to be checked.
+     * @param form       The normalization form; one of
+     *                   {@link java.text.Normalizer.Form#NFC},
+     *                   {@link java.text.Normalizer.Form#NFD},
+     *                   {@link java.text.Normalizer.Form#NFKC},
+     *                   {@link java.text.Normalizer.Form#NFKD}
      * @return true if the sequence of char values is normalized;
      * false otherwise.
      * @throws NullPointerException If <code>src</code> or <code>form</code>
-     *                              is null.
+     * is null.
      */
     public static boolean isNormalized(CharSequence src, Form form) {
-        return android.icu.text.Normalizer.isNormalized(src.toString(), form.icuMode, 0);
+        // Android-changed: Switched to ICU.
+        return form.icuNormalizer.get().isNormalized(src);
     }
 }

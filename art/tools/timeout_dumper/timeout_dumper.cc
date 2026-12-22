@@ -122,7 +122,7 @@ std::unique_ptr<std::string> FindAddr2line() {
     }
   }
 
-  constexpr const char* kHostAddr2line = "/usr/bin/addr2line";
+  constexpr const char* kHostAddr2line = "addr2line";
   if (access(kHostAddr2line, F_OK) == 0) {
     return std::make_unique<std::string>(kHostAddr2line);
   }

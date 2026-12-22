@@ -1016,12 +1016,8 @@ size_t RosAlloc::BulkFree(Thread* self, void** ptrs, size_t num_ptrs) {
   WriterMutexLock wmu(self, bulk_free_lock_);
 
   // First mark slots to free in the bulk free bit map without locking the
-  // size bracket locks. On host, unordered_set is faster than vector + flag.
-#ifdef ART_TARGET_ANDROID
+  // size bracket locks.
   std::vector<Run*> runs;
-#else
-  std::unordered_set<Run*, hash_run, eq_run> runs;
-#endif
   for (size_t i = 0; i < num_ptrs; i++) {
     void* ptr = ptrs[i];
     DCHECK_LE(base_, ptr);
@@ -1084,14 +1080,10 @@ size_t RosAlloc::BulkFree(Thread* self, void** ptrs, size_t num_ptrs) {
     DCHECK_EQ(run->magic_num_, kMagicNum);
     // Set the bit in the bulk free bit map.
     freed_bytes += run->AddToBulkFreeList(ptr);
-#ifdef ART_TARGET_ANDROID
     if (!run->to_be_bulk_freed_) {
       run->to_be_bulk_freed_ = true;
       runs.push_back(run);
     }
-#else
-    runs.insert(run);
-#endif
   }
 
   // Now, iterate over the affected runs and update the alloc bit map
@@ -1099,10 +1091,8 @@ size_t RosAlloc::BulkFree(Thread* self, void** ptrs, size_t num_ptrs) {
   // union the bulk free bit map into the thread-local free bit map
   // (for thread-local runs.)
   for (Run* run : runs) {
-#ifdef ART_TARGET_ANDROID
     DCHECK(run->to_be_bulk_freed_);
     run->to_be_bulk_freed_ = false;
-#endif
     size_t idx = run->size_bracket_idx_;
     MutexLock brackets_mu(self, *size_bracket_locks_[idx]);
     if (run->IsThreadLocal()) {

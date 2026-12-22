@@ -53,7 +53,7 @@ WITHOUT_LIBCOMPILER_RT := true
 
 default: ____art_all
 
-____art_all: dalvikvm art dex2oat libjavacore libcore libopenjdk libopenjdkjvm core-libart-hostdex core-oj-hostdex apachehttp-hostdex apache-xml-hostdex hamcrest-hostdex core-junit-hostdex junit-runner-hostdex bouncycastle-hostdex wolfssljni-hostdex okhttp-hostdex libandroidfw art-standalone.pc
+____art_all: dalvikvm art dex2oat libjavacore libcore libopenjdk libopenjdkjvm libopenjdkjvmti core-libart-hostdex core-oj-hostdex apachehttp-hostdex apache-xml-hostdex core-junit-hostdex junit-runner-hostdex bouncycastle-hostdex conscrypt-hostdex okhttp-hostdex libandroidfw art-standalone.pc
 
 art-standalone.pc: art-standalone.pc.in
 	sed -e 's|@prefix@|$(____PREFIX)|g' \
@@ -64,16 +64,16 @@ art-standalone.pc: art-standalone.pc.in
 
 install:
 # this is a JNI library, so it belongs next to it's java counterpart
-# TODO: libwolfssljni.so from distro wolfssl package should presumably work, so assuming it's packaged for use with OpenJDK, we could just symlink it here
 	install -Dt $(____INSTALL_LIBDIR)/java/dex/art/natives/ $(____TOPDIR)/out/host/linux-x86/lib64/libjavacore.so \
 	                                                        $(____TOPDIR)/out/host/linux-x86/lib64/libnativehelper.so \
 	                                                        $(____TOPDIR)/out/host/linux-x86/lib64/libopenjdk.so \
 	                                                        $(____TOPDIR)/out/host/linux-x86/lib64/libopenjdkjvm.so \
-	                                                        $(____TOPDIR)/out/host/linux-x86/lib64/libwolfssljni.so
+	                                                        $(____TOPDIR)/out/host/linux-x86/lib64/libjavacrypto.so
 #
 # these are mostly internal libs which there's no point in versioning because they don't have any kind of stable ABI - so we just shove them in art/ namespace
 # even the libunwind is actually a fork of libunwind 1.1 with added stuff that will likely never be upstreamed, especially since google stopped using libunwind
 	install -Dt $(____INSTALL_LIBDIR)/art/ $(____TOPDIR)/out/host/linux-x86/lib64/libandroidfw.so \
+	                                       $(____TOPDIR)/out/host/linux-x86/lib64/libopenjdkjvmti.so \
 	                                       $(____TOPDIR)/out/host/linux-x86/lib64/libart.so \
 	                                       $(____TOPDIR)/out/host/linux-x86/lib64/libart-compiler.so \
 	                                       $(____TOPDIR)/out/host/linux-x86/lib64/libart-dexlayout.so \
@@ -106,15 +106,18 @@ install:
 	                                                $(____TOPDIR)/out/host/linux-x86/framework/core-junit-hostdex.jar \
 	                                                $(____TOPDIR)/out/host/linux-x86/framework/core-libart-hostdex.jar \
 	                                                $(____TOPDIR)/out/host/linux-x86/framework/core-oj-hostdex.jar \
-	                                                $(____TOPDIR)/out/host/linux-x86/framework/hamcrest-hostdex.jar \
 	                                                $(____TOPDIR)/out/host/linux-x86/framework/junit-runner-hostdex.jar \
 	                                                $(____TOPDIR)/out/host/linux-x86/framework/okhttp-hostdex.jar \
-	                                                $(____TOPDIR)/out/host/linux-x86/framework/wolfssljni-hostdex.jar
+	                                                $(____TOPDIR)/out/host/linux-x86/framework/conscrypt-hostdex.jar
 #
 # packaging note: this is needed as bootclasspath when compiling android_translation_layer. Can be in -dev package.
 	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/core-all-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/core-all_classes.jar
 	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/core-junit-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/core-junit_classes.jar
 	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/junit-runner-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/junit-runner_classes.jar
+	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/conscrypt-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/conscrypt_classes.jar
+	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/apachehttp-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/apachehttp_classes.jar
+	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/bouncycastle-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/bouncycastle_classes.jar
+	install -D $(____TOPDIR)/out/host/common/obj/JAVA_LIBRARIES/okhttp-hostdex_intermediates/classes.jar $(____INSTALL_LIBDIR)/java/okhttp_classes.jar
 #
 # packaging note: this should arguably be it's own package (together with out/host/linux-x86/bin/dx)
 	install -Dt $(____INSTALL_LIBDIR_DX)/java/ $(____TOPDIR)/out/host/linux-x86/framework/dx.jar

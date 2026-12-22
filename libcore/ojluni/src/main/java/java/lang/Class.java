@@ -911,6 +911,24 @@ public final class Class<T> implements java.io.Serializable,
         return last == -1 ? null : name.substring(0, last);
     }
 
+    /**
+     * Returns the fully qualified package name.
+     *
+     * @since 9
+     */
+    public String getPackageName() {
+        Class<?> c = this;
+        while (c.isArray()) {
+            c = c.getComponentType();
+        }
+        if (c.isPrimitive()) {
+            return "java.lang";
+        }
+        String cn = c.getName();
+        int dot = cn.lastIndexOf('.');
+        return (dot != -1) ? cn.substring(0, dot).intern() : "";
+    }
+
 
     /**
      * Determines the interfaces implemented by the class or interface
@@ -2065,7 +2083,7 @@ public final class Class<T> implements java.io.Serializable,
         // Fail if we didn't find the method or it was expected to be public.
         if (result == null ||
             (recursivePublicMethods && !Modifier.isPublic(result.getAccessFlags()))) {
-            throw new NoSuchMethodException(name + " " + Arrays.toString(parameterTypes));
+            throw new NoSuchMethodException(getName() + "." + name + " " + Arrays.toString(parameterTypes));
         }
         return result;
     }
@@ -2320,7 +2338,7 @@ public final class Class<T> implements java.io.Serializable,
         }
         Constructor<T> result = getDeclaredConstructorInternal(parameterTypes);
         if (result == null || which == Member.PUBLIC && !Modifier.isPublic(result.getAccessFlags())) {
-            throw new NoSuchMethodException("<init> " + Arrays.toString(parameterTypes));
+            throw new NoSuchMethodException(getName() + ".<init> " + Arrays.toString(parameterTypes));
         }
         return result;
     }

@@ -36,12 +36,15 @@ import java.util.Enumeration;
  */
 public final class DelegateLastClassLoader extends PathClassLoader {
 
+    /** Whether resource lookups go to the parent loader after the dex path. */
+    private final boolean delegateResourceLoading;
+
     /**
      * Equivalent to calling {@link #DelegateLastClassLoader(String, String, ClassLoader)}
      * with {@code librarySearchPath = null}.
      */
     public DelegateLastClassLoader(String dexPath, ClassLoader parent) {
-        super(dexPath, parent);
+        this(dexPath, null, parent, true);
     }
 
     /**
@@ -78,7 +81,23 @@ public final class DelegateLastClassLoader extends PathClassLoader {
      * @param parent the parent class loader
      */
     public DelegateLastClassLoader(String dexPath, String librarySearchPath, ClassLoader parent) {
+        this(dexPath, librarySearchPath, parent, true);
+    }
+
+    /**
+     * Creates a {@code DelegateLastClassLoader} that operates on a given {@code dexPath}
+     * and a {@code librarySearchPath}.
+     *
+     * @param dexPath the list of jar/apk files containing classes and resources.
+     * @param librarySearchPath the list of directories containing native libraries; may be
+     *                          {@code null}.
+     * @param parent the parent class loader
+     * @param delegateResourceLoading whether to delegate resource lookups to the parent class loader
+     */
+    public DelegateLastClassLoader(String dexPath, String librarySearchPath, ClassLoader parent,
+            boolean delegateResourceLoading) {
         super(dexPath, librarySearchPath, parent);
+        this.delegateResourceLoading = delegateResourceLoading;
     }
 
     @Override
@@ -132,7 +151,7 @@ public final class DelegateLastClassLoader extends PathClassLoader {
         }
 
 
-        final ClassLoader cl = getParent();
+        final ClassLoader cl = delegateResourceLoading ? getParent() : null;
         return (cl == null) ? null : cl.getResource(name);
     }
 
@@ -142,7 +161,7 @@ public final class DelegateLastClassLoader extends PathClassLoader {
         final Enumeration<URL>[] resources = (Enumeration<URL>[]) new Enumeration<?>[] {
                 Object.class.getClassLoader().getResources(name),
                 findResources(name),
-                (getParent() == null) ? null : getParent().getResources(name) };
+                (getParent() == null || !delegateResourceLoading) ? null : getParent().getResources(name) };
 
         return new CompoundEnumeration<>(resources);
     }

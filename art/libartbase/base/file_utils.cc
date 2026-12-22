@@ -242,6 +242,7 @@ void GetDalvikCache(const char* subdir, const bool create_if_absent, std::string
     const char* xdg_cache_home = getenv("XDG_CACHE_HOME");
     const char* home_dir = getenv("HOME");
     if (xdg_cache_home) {
+      mkdir(xdg_cache_home, 0700);
       mkdir(((std::string)xdg_cache_home + "/art/").c_str(), DEFFILEMODE | S_IXUSR | S_IXGRP | S_IXOTH);
       dalvik_cache_root = StringPrintf("%s/art/", xdg_cache_home);
       *is_global_cache = false;
@@ -281,6 +282,7 @@ std::string GetDalvikCache(const char* subdir) {
     const char* xdg_cache_home = getenv("XDG_CACHE_HOME");
     const char* home_dir = getenv("HOME");
     if (xdg_cache_home) {
+      mkdir(xdg_cache_home, 0700);
       mkdir(((std::string)xdg_cache_home + "/art/").c_str(), DEFFILEMODE | S_IXUSR | S_IXGRP | S_IXOTH);
       dalvik_cache_root = StringPrintf("%s/art/", xdg_cache_home);
     } else if(home_dir) {

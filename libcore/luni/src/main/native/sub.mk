@@ -7,6 +7,7 @@ LOCAL_SRC_FILES := \
     ExecStrings.cpp \
     IcuUtilities.cpp \
     JniException.cpp \
+    MatcherState.cpp \
     NetworkUtilities.cpp \
     Register.cpp \
     ZipUtilities.cpp \
@@ -14,11 +15,14 @@ LOCAL_SRC_FILES := \
     cbigint.cpp \
     java_lang_StringToReal.cpp \
     java_lang_invoke_MethodHandle.cpp \
-    java_util_regex_Matcher.cpp \
-    java_util_regex_Pattern.cpp \
     libcore_icu_ICU.cpp \
-    libcore_icu_NativeConverter.cpp \
-    libcore_icu_TimeZoneNames.cpp \
+    com_android_icu_charset_NativeConverter.cpp \
+    com_android_icu_text_TimeZoneNamesNative.cpp \
+    com_android_icu_util_CaseMapperNative.cpp \
+    com_android_icu_util_ICU4CMetadata.cpp \
+    com_android_icu_util_LocaleNative.cpp \
+    com_android_icu_util_regex_MatcherNative.cpp \
+    com_android_icu_util_regex_PatternNative.cpp \
     libcore_io_AsynchronousCloseMonitor.cpp \
     libcore_io_Linux.cpp \
     libcore_io_Memory.cpp \
