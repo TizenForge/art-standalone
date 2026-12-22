@@ -2,9 +2,23 @@
 
 # art-standalone
 
-This is the TizenForge fork of [art_standalone](https://gitlab.com/android_translation_layer/art_standalone), with changes since 2026. It is the ART runtime of the [Android Translation Layer for Tizen](https://github.com/TizenForge/android-translation-layer), which runs Android TV apps on Samsung TVs. The fork brings the core library closer to Android 12. It uses the class loaders, the time zone classes and the ICU and regex bridges of Android 12. It updates ICU4J and okhttp to Android 12, and it adds Conscrypt of Android 12 as the TLS provider. It also builds the JVMTI plugin. The sections below are the README of upstream.
+ART runs Android bytecode for the [Android Translation Layer for Tizen](https://github.com/TizenForge/android-translation-layer). It ships as part of the runtime. It has no separate TV installation.
 
-> Most of the TizenForge changes in this fork were written with AI tools.
+This fork updates the class loaders, time zones, ICU and regex bridges for Android 12. It includes Android 12 versions of ICU4J, OkHttp and Conscrypt and builds the JVMTI plugin.
+
+## Test with TizenForge
+
+To [install an Android app](https://github.com/TizenForge/tizenforge#install-an-android-app), use the CLI. To test changes to this library, keep this checkout next to `android-translation-layer` and follow its [build requirements](https://github.com/TizenForge/android-translation-layer#getting-started). From this directory, build the TV runtime with the local input.
+
+```sh
+nix build ../android-translation-layer#default --override-input art-standalone .
+```
+
+This builds on the PC and does not install anything on the TV. The [CI workflow](.github/workflows/ci.yml) tests the same integration against the Tizen branch.
+
+## Upstream documentation
+
+The following notes come from [art_standalone](https://gitlab.com/android_translation_layer/art_standalone). They describe the upstream project and its standalone build.
 
 ### dependencies
 
@@ -62,6 +76,8 @@ which says to "contact these professors \[names, not contact information\] for s
 If art continues to only see a release every year even with "project mainline", keeping up with it might actually
 be less work than implementing and keeping up with changes to the dex format, not speaking about the likely
 performance penalty considering art's maturity.
+
+> Most of the TizenForge changes in this fork were written with AI tools.
 
 ## License
 
