@@ -226,6 +226,17 @@ bool JitCodeCache::InitializeMappings(bool rwx_memory_allowed,
     return false;
   }
 
+  // UEP of a Samsung TV can refuse code in a shared mapping, but it does not check anonymous memory.
+  if (mem_fd.get() >= 0 && rwx_memory_allowed && exec_capacity > 0) {
+    void* probe = mmap(nullptr, kPageSize, kProtRX, MAP_SHARED, mem_fd.get(), 0);
+    if (probe == MAP_FAILED) {
+      PLOG(INFO) << "The JIT uses a single view, because a shared mapping cannot have code";
+      mem_fd.reset();
+    } else {
+      munmap(probe, kPageSize);
+    }
+  }
+
   std::string data_cache_name = is_zygote ? "zygote-data-code-cache" : "data-code-cache";
   std::string exec_cache_name = is_zygote ? "zygote-jit-code-cache" : "jit-code-cache";
 

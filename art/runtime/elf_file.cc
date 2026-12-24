@@ -1099,6 +1099,37 @@ static InstructionSet GetInstructionSetFromELF(uint16_t e_machine, uint32_t e_fl
   return InstructionSet::kNone;
 }
 
+// UEP of a TV before Tizen 6 refuses an executable mapping of an unsigned file, but it does not check anonymous memory.
+static MemMap CopyCodeSegment(File* file,
+                              uint8_t* address,
+                              size_t size,
+                              int prot,
+                              size_t offset,
+                              /*out*/std::string* error_msg) {
+  MemMap copy = MemMap::MapAnonymous("ElfFile code copy",
+                                     address,
+                                     size,
+                                     PROT_READ | PROT_WRITE,
+                                     /* low_4gb= */ false,
+                                     /* reuse= */ true,  // implies MAP_FIXED
+                                     /* reservation= */ nullptr,
+                                     error_msg);
+  if (!copy.IsValid()) {
+    return MemMap::Invalid();
+  }
+  if (!file->PreadFully(copy.Begin(), size, offset)) {
+    *error_msg = StringPrintf("Failed to read the code: %s", strerror(errno));
+    return MemMap::Invalid();
+  }
+  __builtin___clear_cache(reinterpret_cast<char*>(copy.Begin()),
+                          reinterpret_cast<char*>(copy.Begin() + size));
+  if (!copy.Protect(prot)) {
+    *error_msg = "Failed to protect the copy of the code";
+    return MemMap::Invalid();
+  }
+  return copy;
+}
+
 template <typename ElfTypes>
 bool ElfFileImpl<ElfTypes>::Load(File* file,
                                  bool executable,
@@ -1242,6 +1273,24 @@ bool ElfFileImpl<ElfTypes>::Load(File* file,
                                    /* reuse= */ true,  // implies MAP_FIXED
                                    /* reservation= */ nullptr,
                                    error_msg);
+      if (!segment.IsValid() &&
+          (prot & PROT_EXEC) != 0 &&
+          !writable_ &&
+          IsAligned<kPageSize>(program_header->p_offset)) {
+        const std::string refusal = *error_msg;
+        segment = CopyCodeSegment(file,
+                                  p_vaddr,
+                                  program_header->p_filesz,
+                                  prot,
+                                  program_header->p_offset,
+                                  error_msg);
+        if (segment.IsValid()) {
+          LOG(INFO) << file->GetPath() << " runs from a copy: " << refusal;
+          error_msg->clear();
+        } else {
+          *error_msg = refusal + " Copy: " + *error_msg;
+        }
+      }
       if (!segment.IsValid()) {
         *error_msg = StringPrintf("Failed to map ELF file segment %d from %s: %s",
                                   i, file->GetPath().c_str(), error_msg->c_str());
