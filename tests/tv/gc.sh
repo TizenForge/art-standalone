@@ -13,11 +13,13 @@ mkdir "$out"
 cd "$out"
 # The package ID of the wrapper is the Android package name of SmartTube.
 pkg=org.smarttube.stable
+# The process has the name of the Tizen launcher until ATL sets the name of the app.
+name="DN_${pkg: -12}|${pkg: -15}"
 data=/home/owner/apps_rw/$pkg/data
 base=/opt/usr/apps/io.github.tizenforge.atl/shared/res
 # One SSH connection for each command does not use the SDB link. The caller still holds the TV lock.
 tv() { timeout 110 ssh -o BatchMode=yes -o ConnectTimeout=10 "root@${TV_HOST:?set TV_HOST}" "$1"; }
-[[ $(tv "test ! -e $data/session.json && ! pgrep -x 'DN_${pkg: -12}' >/dev/null && echo ready") == ready ]]
+[[ $(tv "test ! -e $data/session.json && ! pgrep -x '$name' >/dev/null && echo ready") == ready ]]
 python3 -I - "$route" "$@" <<'PY'
 import json
 import sys
@@ -57,7 +59,7 @@ tv "chown owner:users $data/session.json; cut -d' ' -f1 /proc/uptime; app_launch
 # shellcheck disable=SC2016
 tv 'i=0
     sleep 1
-    while p=$(pgrep -ox DN_'"${pkg: -12}"'); do
+    while p=$(pgrep -ox '"'$name'"'); do
         i=$((i+1))
         echo "T $(cut -d" " -f1 /proc/uptime)"
         cat /proc/$p/stat || break
